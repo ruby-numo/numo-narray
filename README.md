@@ -84,6 +84,10 @@ bundle exec rake compile
 bundle exec rake test
 ```
 
+The Ractor tests use `Ractor#value` on Ruby 4 and fall back to `Ractor#take`
+on Ruby 3. They check that mutable arrays are copied, shareable frozen arrays
+keep their identity, and parallel computations return equal results.
+
 Tips: You may run tests defined in a specified line as:
 
 ```shell
