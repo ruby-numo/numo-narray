@@ -1,4 +1,21 @@
 module Numo
+  class DFloat
+    # Interpret the IEEE 754 encodings directly so each NaN keeps its payload.
+    {
+      POSITIVE_INFINITY:   0x7ff0000000000000,
+      NEGATIVE_INFINITY:   0xfff0000000000000,
+      NAN:                 0x7ff8000000000000,
+      NOT_AVAILABLE:       0x7ff8000000000001,
+      NOT_APPLICABLE:      0x7ff8000000000002,
+      NOT_INITIALIZED:     0x7ff8000000000003,
+      NOT_REPORTED:        0x7ff8000000000004,
+      INVALID_MEASUREMENT: 0x7ff8000000000005,
+      WITHHELD:            0x7ff8000000000006,
+    }.each do |name, bits|
+      const_set(name, [bits].pack("Q>").unpack("G").first)
+    end
+  end
+
   class NArray
 
     # Return an unallocated array with the same shape and type as self.

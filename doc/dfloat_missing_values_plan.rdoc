@@ -1,0 +1,109 @@
+= Missing-value selection and time-series plan
+
+A selection should be able to omit chosen observation gaps while retaining the
+meaning of other tagged entries. Time-series code should be able to estimate
+eligible gaps and identify which values it filled. The starting encodings and
+runnable examples are in the {special-values guide}[rdoc-ref:doc/dfloat_special_values.rdoc].
+
+== Choose a policy for each entry
+
+The proposed default reason set for omission and interpolation is
++NOT_AVAILABLE+ and +NOT_REPORTED+. A caller can narrow this set. When omitting
+rows, a caller can also explicitly include other known NaN reasons.
+
+[+NOT_AVAILABLE+ and +NOT_REPORTED+]
+  Omit these rows when ignoring missing observations. When interpolating, fill
+  only runs bracketed by finite observations.
+
+[+NOT_APPLICABLE+, +WITHHELD+, +NOT_INITIALIZED+, +INVALID_MEASUREMENT+]
+  Preserve these tags by default. Each stops a run from reaching an interpolation
+  anchor on the other side.
+
+[Generic or unrecognized NaN]
+  Preserve the entry and treat it as a barrier. Match known tags by the complete
+  64-bit encoding so an unrecognized payload keeps its own identity.
+
+[Signed infinity and finite observations]
+  Keep both in ordinary selections. Only finite observations can anchor linear
+  interpolation. Infinities are barriers for interpolation and can be excluded
+  by a separate finite-value filter.
+
+== Selection
+
+1. Add a proposed +DFloat#special_value_mask(*kinds)+ that classifies by bits and
+   returns a Numo::Bit mask with the original shape. Accept reason symbols such as
+   +:not_available+ and +:not_reported+. Reject unknown symbols. Match canonical
+   +:nan+ exactly and use +:other_nan+ for unrecognized NaN words.
+2. Reuse +where+ and existing indexing for one-dimensional compaction. Invert
+   the reason mask for omission and intersect it with any caller-supplied
+   predicate. A finite-value predicate is a separate choice.
+3. For time-series selection, use the same selected indices for timestamps,
+   values, and any imputation flags. Preserve the input order. Keep normal
+   NArray indexing available for retrieving the tagged values directly.
+
+The mask makes the difference visible when a reading is withheld. Omitting
+unavailable and unreported readings leaves that withheld entry in the selection
+with its original encoding.
+
+== Time-series interpolation
+
+Begin with one-dimensional DFloat readings and a matching vector of finite
+numeric timestamps. Require strictly increasing timestamps and reject length
+mismatches, duplicate timestamps, and out-of-order timestamps. Accept empty
+inputs and return empty results. Measure gaps in the units of the timestamps.
+
+1. Traverse maximal runs of eligible tags in input order. The entries immediately
+   before and after a run must both be finite original observations. Preserve the
+   run if either entry is absent, infinite, or tagged.
+2. For timestamps <tt>t0 < t < t1</tt>, compute the weight
+   <tt>w = (t - t0) / (t1 - t0)</tt> and interpolate using
+   <tt>(1 - w) * y0 + w * y1</tt>. For integer timestamps, take differences
+   before converting to floating point so large absolute timestamps retain
+   their spacing.
+3. Support an optional finite, positive +max_gap+ measured between the two anchors.
+   Fill a bracketed run when the span is at most +max_gap+. Keep leading,
+   trailing, unbracketed, and over-limit gaps tagged with their original reasons.
+4. Return a new DFloat array and a same-size Numo::Bit imputation mask. Set a flag
+   only for a value actually filled. Read the original reason at the same index
+   in the input array.
+
+For example, at times <tt>[0, 10, 25, 40, 55, 70, 85]</tt>, take readings
+<tt>[10.0, NOT_AVAILABLE, NOT_REPORTED, 30.0, WITHHELD, NOT_AVAILABLE, 60.0]</tt>.
+A maximum anchor span of 40 units gives 15.0 at time 10 and 22.5 at time 25.
+Time 70 still carries +NOT_AVAILABLE+ because +WITHHELD+ blocks the left anchor.
+
+== Proposed time-series methods
+
+[+Numo::TimeSeries.interpolate_missing(times, values, max_gap: nil)+]
+  Return the filled values and imputation mask. Use linear interpolation with
+  the default reason set and accept a narrower reason set as an option.
+
+[+Numo::TimeSeries.select(times, values, range, missing: :keep)+]
+  Return aligned timestamps, values, and imputation flags. With +:keep+, take
+  the range as supplied. With +:ignore+, omit rows matching the reason mask
+  within the range. With +:interpolate+, fill eligible gaps across the supplied
+  series first and then take the range, so anchors just outside the range can
+  contribute. Rows with unresolved gaps remain in the result.
+
+For rolling and resampled reductions, assign points to windows by their
+original timestamps. An ignore policy excludes chosen reasons from each
+window's inputs. An interpolation policy fills the series first and reports
+the observed and imputed input counts for each window. If a preserved NaN is
+present, return the first such tag in time order. Otherwise, apply +min_count+
+to the sum of the observed and imputed counts. Return +NOT_AVAILABLE+ when the
+count is too low. Keep Numo's current +nan: true+ reduction behavior for callers
+who want all NaNs treated alike.
+
+== Implementation order and acceptance checks
+
+1. Implement reason classification and selection first. Verify exact matches
+   for all nine constants and unrecognized NaNs, and test views, swapped byte
+   order, empty inputs, and aligned selection.
+2. Add the linear fill pass. Test irregular spacing, large integer timestamp
+   offsets, duplicate and unsorted input, all-missing series, endpoint gaps,
+   equality at the maximum span, and barriers such as withheld or infinity.
+   Verify that unfilled entries retain their exact encodings and imputed flags
+   identify only filled entries.
+3. Compose time range selection and window reductions from those operations.
+   Test anchors beyond the selected range, partial and empty windows, preserved
+   NaN precedence, minimum counts, and the reported imputation counts.

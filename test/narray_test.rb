@@ -645,6 +645,36 @@ class NArrayTest < Test::Unit::TestCase
     $stderr = STDERR
   end
 
+  test "Numo::DFloat special values preserve their binary64 encodings" do
+    encodings = {
+      POSITIVE_INFINITY:   0x7ff0000000000000,
+      NEGATIVE_INFINITY:   0xfff0000000000000,
+      NAN:                 0x7ff8000000000000,
+      NOT_AVAILABLE:       0x7ff8000000000001,
+      NOT_APPLICABLE:      0x7ff8000000000002,
+      NOT_INITIALIZED:     0x7ff8000000000003,
+      NOT_REPORTED:        0x7ff8000000000004,
+      INVALID_MEASUREMENT: 0x7ff8000000000005,
+      WITHHELD:            0x7ff8000000000006,
+    }
+    values = encodings.keys.map { |name| Numo::DFloat.const_get(name) }
+
+    assert { values.all? { |value| value.is_a?(Float) } }
+    assert_equal(1, values[0].infinite?)
+    assert_equal(-1, values[1].infinite?)
+    assert { values.drop(2).all?(&:nan?) }
+
+    array = Numo::DFloat[*values]
+    assert_equal(encodings.values, array.to_binary.unpack("Q*"))
+
+    extracted = values.each_index.map { |index| array[index] }
+    assert_equal(encodings.values, extracted.pack("G*").unpack("Q>*"))
+
+    assigned = Numo::DFloat.zeros(values.size)
+    values.each_with_index { |value, index| assigned[index] = value }
+    assert_equal(encodings.values, assigned.to_binary.unpack("Q*"))
+  end
+
   test "Numo::DFloat.cast(Numo::RObject[1, nil, 3])" do
     assert_equal(Numo::DFloat[1, Float::NAN, 3].format_to_a,
                  Numo::DFloat.cast(Numo::RObject[1, nil, 3]).format_to_a)

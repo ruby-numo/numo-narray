@@ -67,6 +67,47 @@ For more examples, check out the **narray version of 100 numpy exercises**.
   - [Wiki version](https://github.com/ruby-numo/numo-narray/wiki/100-narray-exercises) of the 100 exercises
   - [Reproducible version](https://mybinder.org/v2/gh/ruby-numo/numo-narray/HEAD?filepath=100-narray-exercises.ipynb) of the 100 exercises (With this, you can try narray without creating an environment locally.)
 
+### Special values in `Numo::DFloat`
+
+`Numo::DFloat` provides Ruby `Float` constants for signed infinities and
+quiet NaNs with distinct IEEE 754 binary64 payloads. You can use them when
+constructing an array or assigning an entry.
+
+| Meaning | `Numo::DFloat` constant | Binary64 encoding |
+| --- | --- | --- |
+| Positive infinity | `POSITIVE_INFINITY` | `0x7ff0000000000000` |
+| Negative infinity | `NEGATIVE_INFINITY` | `0xfff0000000000000` |
+| Generic NaN | `NAN` | `0x7ff8000000000000` |
+| Not available | `NOT_AVAILABLE` | `0x7ff8000000000001` |
+| Not applicable | `NOT_APPLICABLE` | `0x7ff8000000000002` |
+| Not initialized | `NOT_INITIALIZED` | `0x7ff8000000000003` |
+| Not reported | `NOT_REPORTED` | `0x7ff8000000000004` |
+| Invalid measurement | `INVALID_MEASUREMENT` | `0x7ff8000000000005` |
+| Withheld | `WITHHELD` | `0x7ff8000000000006` |
+
+```ruby
+data = Numo::DFloat[12.5, Numo::DFloat::NOT_AVAILABLE]
+data[0] = Numo::DFloat::WITHHELD
+data.to_binary.unpack("Q*").map { |bits| "0x%016x" % bits }
+# => ["0x7ff8000000000006", "0x7ff8000000000001"]
+```
+
+All seven NaN values satisfy `nan?` when read as scalars. Use the binary64
+encoding to distinguish them. Arithmetic and conversion to other formats can
+change or discard NaN payloads.
+
+The [RDoc guide](doc/dfloat_special_values.rdoc) covers binary round trips and
+reason-specific selection. Try the examples from the project root after compiling
+the extension.
+
+```shell
+bundle exec ruby -Ilib examples/dfloat_special_values.rb
+bundle exec ruby -Ilib examples/dfloat_selection.rb
+```
+
+The [missing-value plan](doc/dfloat_missing_values_plan.rdoc) describes proposed
+selection, interpolation, and window reduction behavior.
+
 ## Development
 
 ### Build
