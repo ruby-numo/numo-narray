@@ -47,6 +47,7 @@ typedef struct NA_LOOP {
 #define NDF_FLAT_REDUCE         (1<<6)
 #define NDF_EXTRACT             (1<<7)
 #define NDF_CUM                 (1<<8)
+#define NDF_NOGVL               (1<<9) // unary, elementwise, and no Ruby API calls
 
 #define FULL_LOOP       (NDF_HAS_LOOP|NDF_STRIDE_LOOP|NDF_INDEX_LOOP|NDF_INPLACE)
 #define FULL_LOOP_NIP   (NDF_HAS_LOOP|NDF_STRIDE_LOOP|NDF_INDEX_LOOP)
@@ -69,16 +70,22 @@ typedef VALUE (*na_text_func_t) _((char *ptr, size_t pos, VALUE opt));
 //typedef void (*) void (*loop_func)(ndfunc_t*, na_md_loop_t*))
 
 
+#ifdef __cplusplus
+# define NUMO_NDF_DEFAULT(value) = value
+#else
+# define NUMO_NDF_DEFAULT(value)
+#endif
+
 typedef struct NDF_ARG_IN {
     VALUE   type;    // argument types
-    int     dim;     // # of dimension of argument handled by user function
+    int     dim NUMO_NDF_DEFAULT(0); // # of dimensions handled by user function
                      // if dim==-1, reduce dimension
 } ndfunc_arg_in_t;
 
 typedef struct NDF_ARG_OUT {
     VALUE   type;    // argument types
     int     dim;     // # of dimension of argument handled by user function
-    size_t *shape;
+    size_t *shape NUMO_NDF_DEFAULT(nullptr);
 } ndfunc_arg_out_t;
 
 // spec of user function
@@ -88,7 +95,9 @@ typedef struct NDFUNCTION {
     int nin;                // # of arguments
     int nout;               // # of results
     ndfunc_arg_in_t *ain;   // spec of input arguments
-    ndfunc_arg_out_t *aout; // spec of output result
+    ndfunc_arg_out_t *aout NUMO_NDF_DEFAULT(nullptr); // spec of output result
 } ndfunc_t;
+
+#undef NUMO_NDF_DEFAULT
 
 #endif /* NDLOOP_H */

@@ -1,10 +1,10 @@
 static VALUE
-<%=c_iter%>(char *ptr, size_t pos, VALUE fmt)
+<%=c_iter%>(char *ptr, size_t pos, [[maybe_unused]] VALUE fmt)
 {
 <% if is_object %>
     return rb_inspect(*(VALUE*)(ptr+pos));
 <% else %>
-    return format_<%=type_name%>(fmt, (dtype*)(ptr+pos));
+    return format_<%=type_name%>(fmt, ptr + pos);
 <% end %>
 }
 

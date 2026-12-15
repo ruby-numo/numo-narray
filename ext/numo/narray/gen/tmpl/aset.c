@@ -13,7 +13,6 @@ static VALUE
     int nd;
     size_t pos;
     char *ptr;
-    VALUE a;
     dtype x;
 
     argc--;
@@ -22,12 +21,11 @@ static VALUE
     } else {
         nd = na_get_result_dimension(self, argc, argv, sizeof(dtype), &pos);
         if (nd) {
-            a = na_aref_main(argc, argv, self, 0, nd);
-            <%=c_func.sub(/_aset/,"_store")%>(a, argv[argc]);
+            nary_store_slice(argc, argv, self, nd, argv[argc]);
         } else {
             x = <%=type_name%>_extract_data(argv[argc]);
             ptr = na_get_pointer_for_read_write(self) + pos;
-            *(dtype*)ptr = x;
+            SET_DATA(ptr,dtype,x);
         }
 
     }

@@ -125,7 +125,7 @@ class DefLib < ErbPP
   def id_decl
     ids = []
     @children.each{|c| a=c.get(:id_list); ids.concat(a) if a}
-    ids.sort.uniq.map{|x| "static ID id_#{x[1]};\n"}
+    ids.sort.uniq.map{|x| "[[maybe_unused]] static ID id_#{x[1]};\n"}
   end
   def def_class(**opts, &block)
     DefClass.new(self, **opts, &block)

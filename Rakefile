@@ -2,9 +2,9 @@ require "bundler/gem_tasks"
 
 task :doc do
   dir = "ext/numo/narray"
-  src = %w[array.c data.c index.c math.c narray.c rand.c struct.c].
+  src = %w[array.cpp data.cpp index.cpp math.cpp narray.cpp rand.cpp struct.cpp].
     map{|s| File.join(dir,s)} +
-    [File.join(dir,"t_*.c"), "lib/numo/narray/extra.rb"]
+    [File.join(dir,"t_*.cpp"), "lib/numo/narray/extra.rb"]
   sh "cd ext/numo/narray; ruby extconf.rb; make src"
   sh "rm -rf yard .yardoc; yard doc -o yard -m markdown -r README.md #{src.join(' ')}"
 end

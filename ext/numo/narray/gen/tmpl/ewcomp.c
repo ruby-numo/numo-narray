@@ -38,7 +38,7 @@ static void
 <% end %>
 
 static VALUE
-<%=c_func(-1)%>(int argc, VALUE *argv, VALUE mod)
+<%=c_func(-1)%>(int argc, VALUE *argv, VALUE)
 {
     VALUE a1 = Qnil;
     VALUE a2 = Qnil;

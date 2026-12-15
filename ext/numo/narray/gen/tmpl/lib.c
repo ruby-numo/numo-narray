@@ -27,9 +27,6 @@
 #include <<%=f%>>
 <% end %>
 
-VALUE cT;
-extern VALUE cRT;
-
 <% children.each do |c|%>
 <%= c.result+"\n\n" %>
 <% end %>

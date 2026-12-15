@@ -25,7 +25,7 @@ static void
   @return [Numo::<%=class_name%>] <%=name%>(a1,a2).
 */
 static VALUE
-<%=c_func(2)%>(VALUE mod, VALUE a1, VALUE a2)
+<%=c_func(2)%>(VALUE, VALUE a1, VALUE a2)
 {
     ndfunc_arg_in_t ain[2] = {{cT,0},{cT,0}};
     ndfunc_arg_out_t aout[1] = {{cT,0}};

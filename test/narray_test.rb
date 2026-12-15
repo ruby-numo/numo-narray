@@ -635,6 +635,20 @@ class NArrayTest < Test::Unit::TestCase
     assert{x == 6}
   end
 
+  test "RObject power with integer exponents" do
+    values = Numo::RObject[2, 3]
+    assert_equal(Numo::RObject[4, 9], values ** 2)
+    assert_equal(Numo::RObject[8, 9], values ** Numo::Int32[3, 2])
+  end
+
+  test "DComplex compensated sum with NaN handling" do
+    values = Numo::DComplex[Complex(1, 2), Complex(3, -1), Complex(-2, 0.5)]
+    assert_equal(Complex(2, 1.5), values.kahan_sum)
+
+    values[2] = Complex(Float::NAN, 0)
+    assert_equal(Complex(4, 1), values.kahan_sum(nan: true))
+  end
+
   test "#dot with different type arrays" do
     $stderr = StringIO.new
     a = Numo::Int32[1, 2, 3]
@@ -643,6 +657,24 @@ class NArrayTest < Test::Unit::TestCase
     assert { a.dot(b) == [32] }
     assert { $stderr.string == '' } # no warning message
     $stderr = STDERR
+  end
+
+  test "floating dtypes expose NaN, infinity, and machine epsilon" do
+    # NumPy 2.4.6: np.finfo(dtype).eps for float32/complex64 and float64/complex128.
+    epsilons = {
+      Numo::SFloat => 1.1920928955078125e-7,
+      Numo::SComplex => 1.1920928955078125e-7,
+      Numo::DFloat => 2.220446049250313e-16,
+      Numo::DComplex => 2.220446049250313e-16,
+    }
+    epsilons.each do |dtype, epsilon|
+      assert_equal(epsilon, dtype::EPS)
+      assert_equal(dtype::EPSILON, dtype::EPS)
+      assert { dtype::NAN.nan? }
+      assert_equal(1, dtype::INF.infinite?)
+      assert { dtype[dtype::NAN].isnan.all? }
+      assert { dtype[dtype::INF].isposinf.all? }
+    end
   end
 
   test "Numo::DFloat special values preserve their binary64 encodings" do

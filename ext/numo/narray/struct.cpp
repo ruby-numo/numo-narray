@@ -10,22 +10,63 @@
 #define cT numo_cStruct
 VALUE cT;
 
+static void
+nst_data_free(void *ptr)
+{
+    auto *na = static_cast<narray_data_t *>(ptr);
+    if (na->owned) {
+        xfree(na->ptr);
+    }
+    if (na->base.shape != &na->base.size) {
+        xfree(na->base.shape);
+    }
+    xfree(na);
+}
+
+static size_t
+nst_data_memsize(const void *ptr)
+{
+    const auto *na = static_cast<const narray_data_t *>(ptr);
+    size_t size = sizeof(*na);
+    if (na->owned) {
+        size += na->base.size * na->base.elmsz;
+    }
+    if (na->base.ndim > 1 && na->base.shape) {
+        size += na->base.ndim * sizeof(size_t);
+    }
+    return size;
+}
+
+static const rb_data_type_t nst_data_type =
+    numo::data_type("Numo::Struct", nullptr, nst_data_free, nst_data_memsize,
+                    &na_data_type, nullptr, 0);
+
+static VALUE
+nst_s_allocate(VALUE klass)
+{
+    const size_t elmsz = na_dtype_elmsz(klass);
+    narray_data_t *na;
+    VALUE obj = TypedData_Make_Struct(klass, narray_data_t, &nst_data_type, na);
+    na->base.type = NARRAY_DATA_T;
+    na->base.flag[0] = NA_FL0_INIT;
+    na->base.flag[1] = NA_FL1_INIT;
+    na->base.elmsz = elmsz;
+    na->base.reduce = INT2FIX(0);
+    return obj;
+}
+
 static VALUE
 nst_allocate(VALUE self)
 {
     narray_t *na;
-    char *ptr;
-    VALUE velmsz;
 
     GetNArray(self,na);
 
     switch(NA_TYPE(na)) {
     case NARRAY_DATA_T:
-        ptr = NA_DATA_PTR(na);
-        if (na->size > 0 && ptr == NULL) {
-            velmsz = rb_const_get(rb_obj_class(self), rb_intern("element_byte_size"));
-            ptr = xmalloc(NUM2SIZET(velmsz) * na->size);
-            NA_DATA_PTR(na) = ptr;
+        if (na->size > 0 && NA_DATA_PTR(na) == nullptr) {
+            NA_DATA_PTR(na) = static_cast<char *>(ruby_xcalloc(na->size, na->elmsz));
+            NA_DATA_OWNED(na) = true;
         }
         break;
     case NARRAY_VIEW_T:
@@ -40,6 +81,12 @@ nst_allocate(VALUE self)
     return self;
 }
 
+static VALUE
+nst_initialize(int argc, VALUE *argv, VALUE self)
+{
+    rb_call_super(argc, argv);
+    return nst_allocate(self);
+}
 
 static inline VALUE
 nst_definitions(VALUE nst)
@@ -67,6 +114,7 @@ nst_definition(VALUE nst, VALUE idx)
         if (i<-len || i>=len) {
             rb_raise(rb_eIndexError,"offset %ld out of range of struct(size:%ld)", i, len);
         }
+        if (i < 0) i += len;
         return RARRAY_AREF(def,i);
     }
     return Qnil;
@@ -222,10 +270,8 @@ nst_method_missing(int argc, VALUE *argv, VALUE self)
         s = rb_sym_to_s(argv[0]);
         if (RSTRING_PTR(s)[RSTRING_LEN(s)-1] == '=') {
             tag = rb_str_intern(rb_str_new(RSTRING_PTR(s), RSTRING_LEN(s)-1));
-            obj = nst_field(self, tag);
-            if (RTEST(obj)) {
-                rb_funcall(obj, rb_intern("store"), 1, argv[1]);
-                return argv[1];
+            if (RTEST(nst_definition(self, tag))) {
+                return nst_field_set(self, tag, argv[1]);
             }
         }
         return rb_call_super(argc,argv);
@@ -293,14 +339,17 @@ nst_s_new(int argc, VALUE *argv, VALUE klass)
 
     size = rb_iv_get(st, "__offset__");
     members = rb_iv_get(st, "__members__");
-    //printf("size=%d\n",NUM2INT(size));
+    if (RARRAY_LEN(members) == 0) {
+        rb_raise(rb_eArgError, "a Struct layout must have at least one field");
+    }
     rb_define_const(st, CONTIGUOUS_STRIDE, size);
     rb_define_const(st, ELEMENT_BYTE_SIZE, size);
     rb_define_const(st, ELEMENT_BIT_SIZE,  rb_funcall(size,'*',1,INT2FIX(8)));
 
-    OBJ_FREEZE(members);
+    rb_obj_freeze(members);
     rb_define_const(st, "DEFINITIONS", members);
 
+    rb_define_alloc_func(st, nst_s_allocate);
     rb_define_singleton_method(st, "new", rb_class_new_instance, -1);
     //rb_define_singleton_method(st, "[]", rb_class_new_instance, -1);
     rb_define_method(st, "allocate", nst_allocate, 0);
@@ -318,9 +367,14 @@ nstruct_add_type(VALUE type, int argc, VALUE *argv, VALUE nst)
     VALUE name=Qnil;
     size_t *shape=NULL;
     int ndim=0;
-    ssize_t stride;
     narray_view_t *nt;
     int j;
+
+    ofs = rb_iv_get(nst, "__offset__");
+    VALUE members = rb_iv_get(nst, "__members__");
+    if (NIL_P(ofs) || OBJ_FROZEN(members)) {
+        rb_raise(rb_eArgError, "Struct fields must be defined in the layout block");
+    }
 
     for (i=0; i<argc; i++) {
         switch(TYPE(argv[i])) {
@@ -335,10 +389,10 @@ nstruct_add_type(VALUE type, int argc, VALUE *argv, VALUE nst)
             if (shape) {
                 rb_raise(rb_eArgError,"multiple shape in struct definition");
             }
-            ndim = RARRAY_LEN(argv[i]);
-            if (ndim > NA_MAX_DIMENSION) {
+            if (RARRAY_LEN(argv[i]) > NA_MAX_DIMENSION) {
                 rb_raise(rb_eArgError,"too large number of dimensions");
             }
+            ndim = RARRAY_LEN(argv[i]);
             if (ndim == 0) {
                 rb_raise(rb_eArgError,"array is empty");
             }
@@ -357,23 +411,31 @@ nstruct_add_type(VALUE type, int argc, VALUE *argv, VALUE nst)
         ndim = na->ndim;
         shape = na->shape;
     }
+    if (!RB_TYPE_P(type, T_CLASS) || !RTEST(rb_class_inherited_p(type, cNArray)) ||
+        type == cNArray || type == cT || RTEST(rb_class_inherited_p(type, numo_cRObject)) ||
+        RTEST(rb_class_inherited_p(type, numo_cBit))) {
+        rb_raise(rb_eTypeError, "Struct fields require a fixed-width byte-addressable dtype");
+    }
+    size_t field_size = na_dtype_elmsz(type);
+    const size_t remaining = NA_MAX_ELMSZ - NUM2SIZET(ofs);
+    for (j = 0; j < ndim; j++) {
+        if (shape[j] == 0 || field_size > remaining / shape[j]) {
+            rb_raise(rb_eArgError, "invalid Struct field size");
+        }
+        field_size *= shape[j];
+    }
+    if (field_size == 0 || field_size > remaining) {
+        rb_raise(rb_eArgError, "invalid Struct field size");
+    }
     type = nary_view_new(type,ndim,shape);
     GetNArrayView(type,nt);
 
-    nt->stridx = ALLOC_N(stridx_t,ndim);
-    stride = na_dtype_elmsz(rb_obj_class(type));
-    for (j=ndim; j--; ) {
-        SDX_SET_STRIDE(nt->stridx[j], stride);
-        stride *= shape[j];
-    }
-
-    ofs  = rb_iv_get(nst, "__offset__");
     nt->offset = NUM2SIZET(ofs);
 
-    size = rb_funcall(type, rb_intern("byte_size"), 0);
+    size = SIZET2NUM(field_size);
+    rb_obj_freeze(type);
     rb_iv_set(nst, "__offset__", rb_funcall(ofs,'+',1,size));
-    rb_ary_push(rb_iv_get(nst,"__members__"),
-                rb_ary_new3(4,name,type,ofs,size));  // <- field definition
+    rb_ary_push(members, rb_obj_freeze(rb_ary_new3(4,name,type,ofs,size)));
     return Qnil;
 }
 
@@ -459,6 +521,16 @@ nst_create_member_views(VALUE self)
 }
 
 static VALUE
+nst_empty_to_a(const size_t *shape)
+{
+    VALUE result = rb_ary_new_capa(*shape);
+    for (size_t i = 0; i < *shape; i++) {
+        rb_ary_push(result, nst_empty_to_a(shape + 1));
+    }
+    return result;
+}
+
+static VALUE
 nary_struct_to_a(VALUE self)
 {
     volatile VALUE opt;
@@ -466,193 +538,115 @@ nary_struct_to_a(VALUE self)
     ndfunc_arg_out_t aout[1] = {{rb_cArray,0}}; // dummy?
     ndfunc_t ndf = {iter_nstruct_to_a, NO_LOOP, 3, 1, ain, aout};
 
+    const narray_t *na = RNARRAY(self);
+    if (na->size == 0) {
+        return na->ndim == 0 ? rb_ary_new() : nst_empty_to_a(na->shape);
+    }
     opt = nst_create_member_views(self);
     return na_ndloop_cast_narray_to_rarray(&ndf, self, opt);
 }
 
 
 
-/*
-static size_t
-check_array(VALUE item) {
-    narray_t *na;
+static bool nst_record_p(VALUE value, VALUE definitions);
 
-    if (TYPE(item) == T_ARRAY) {
-        return 1;
-    }
-    if (RTEST(rb_obj_is_kind_of(item, cNArray))) {
-        GetNArray(item,na);
-        if (na->ndim == 1) {
-            return 1;
-        } else {
-            return 0;
-        }
-    }
-    return 0;
-}
-*/
-
-/*
-static size_t
-check_array_1d(VALUE item, size_t size) {
-    narray_t *na;
-    size_t i, len;
-
-    if (TYPE(item) == T_ARRAY) {
-        len = RARRAY_LEN(item);
-        if (size != len) {
-            return 0;
-        }
-        for (i=0; i<len; i++) {
-            if (!check_array(RARRAY_AREF(item,i))) {
-                return 0;
-            }
-        }
-        return 1;
-    }
-    if (RTEST(rb_obj_is_kind_of(item, cNArray))) {
-        GetNArray(item,na);
-        if (na->ndim == 1 && na->size == size) {
-            return 1;
-        } else {
-            return 0;
-        }
-    }
-    return 0;
-}
-*/
-
-/*
-VALUE
-nst_check_compatibility(VALUE nst, VALUE ary)
+static bool
+nst_field_value_p(VALUE value, VALUE klass, const size_t *shape, int ndim)
 {
-    VALUE defs, def, type, item;
-    long len, i;
-    narray_t *nt;
-
-    if (TYPE(ary) != T_ARRAY) {
-        if (nst==rb_obj_class(ary)) { // same Struct
-            return Qtrue;
+    if (ndim == 0) {
+        if (RTEST(rb_class_inherited_p(klass, cT))) {
+            return rb_obj_class(value) == klass || nst_record_p(value, nst_definitions(klass));
         }
-        return Qfalse;
+        return !RB_TYPE_P(value, T_ARRAY);
     }
-    defs = nst_definitions(nst);
-    len = RARRAY_LEN(defs);
-
-    if (len != RARRAY_LEN(ary)) {
-        //puts("pass2");
-        return Qfalse;
+    if (IsNArray(value)) {
+        const narray_t *na = RNARRAY(value);
+        return na->ndim == ndim && memcmp(na->shape, shape, ndim * sizeof(size_t)) == 0;
     }
-    for (i=0; i<len; i++) {
-        def  = RARRAY_AREF(defs,i);
-        type = RARRAY_AREF(def,1);
-        GetNArray(type,nt);
-        item = RARRAY_AREF(ary,i);
-        if (nt->ndim == 0) {
-            if (check_array(item)) {
-                //puts("pass3");
-                return Qfalse;
-            }
-        } else if (nt->ndim == 1) {
-            if (!check_array_1d(item, nt->size)) {
-                //puts("pass4");
-                return Qfalse;
-            }
-        } else {
-            // multi-dimension member
-            //volatile VALUE vnc;
-            //na_compose_t *nc;
-            VALUE vnc;
-            narray_t *nc;
-            int j;
-
-            //vnc = na_ary_composition(item);
-            //Data_Get_Struct(vnc, na_compose_t, nc);
-            vnc = na_s_new_like(cNArray, item);
-            GetNArray(vnc,nc);
-            if (nt->ndim != nc->ndim) {
-                return Qfalse;
-            }
-            for (j=0; j<nc->ndim; j++) {
-                if (nc->shape[j] != nt->shape[j]) {
-                    return Qfalse;
-                }
-            }
-            return Qtrue;
+    if (!RB_TYPE_P(value, T_ARRAY) || static_cast<size_t>(RARRAY_LEN(value)) != shape[0]) {
+        return false;
+    }
+    for (long i = 0; i < RARRAY_LEN(value); i++) {
+        if (!nst_field_value_p(RARRAY_AREF(value, i), klass, shape + 1, ndim - 1)) {
+            return false;
         }
     }
-    return Qtrue;
+    return true;
 }
-*/
 
+static bool
+nst_record_p(VALUE value, VALUE definitions)
+{
+    if (!RB_TYPE_P(value, T_ARRAY) || RARRAY_LEN(value) != RARRAY_LEN(definitions)) {
+        return false;
+    }
+    for (long i = 0; i < RARRAY_LEN(definitions); i++) {
+        const VALUE prototype = RARRAY_AREF(RARRAY_AREF(definitions, i), 1);
+        const narray_t *member = RNARRAY(prototype);
+        if (!nst_field_value_p(RARRAY_AREF(value, i), rb_obj_class(prototype), member->shape, member->ndim)) {
+            return false;
+        }
+    }
+    return true;
+}
 
-VALUE na_ary_composition_for_struct(VALUE nstruct, VALUE ary);
-
-// ------
 static void
-iter_nstruct_from_a(na_loop_t *const lp)
+nst_collect_records(VALUE value, VALUE definitions, VALUE records,
+                    int axis, int ndim, const size_t *shape)
 {
-    long  i, len;
-    VALUE ary;
-    VALUE types, defs, def;
-    VALUE elmt, item;
-    size_t ofs;
-    narray_view_t *ne;
-
-    types = RARRAY_AREF(lp->option,0);
-    defs = RARRAY_AREF(lp->option,1);
-
-    len = RARRAY_LEN(types);
-    ary = lp->args[1].value;
-    //rb_p(rb_obj_class(ary));rb_p(ary);
-
-    for (i=0; i<len; i++) {
-        def  = RARRAY_AREF(defs,i);
-        ofs  = NUM2SIZET(RARRAY_AREF(def,2));
-        elmt = RARRAY_AREF(types,i);
-        GetNArrayView(elmt,ne);
-        ne->offset = lp->args[0].iter[0].pos + ofs;
-        item = RARRAY_AREF(ary,i);
-        //rb_p(ary);
-        //rb_p(item);
-        //rb_p(elmt);
-        //abort();
-        rb_funcall(elmt, rb_intern("store"), 1, item);
+    if (axis == ndim) {
+        if (!nst_record_p(value, definitions)) {
+            rb_raise(nary_eShapeError, "invalid Struct record");
+        }
+        rb_ary_push(records, value);
+        return;
+    }
+    if (!RB_TYPE_P(value, T_ARRAY) || static_cast<size_t>(RARRAY_LEN(value)) != shape[axis]) {
+        rb_raise(nary_eShapeError, "ragged Struct array");
+    }
+    for (long i = 0; i < RARRAY_LEN(value); i++) {
+        nst_collect_records(RARRAY_AREF(value, i), definitions, records, axis + 1, ndim, shape);
     }
 }
 
 static VALUE
 nary_struct_cast_array(VALUE klass, VALUE rary)
 {
-    //volatile VALUE vnc, nary;
-    VALUE nary;
-    narray_t *na;
-    //na_compose_t *nc;
-    VALUE opt;
-    ndfunc_arg_in_t ain[3] = {{OVERWRITE,0},{rb_cArray,0},{sym_option}};
-    ndfunc_t ndf = {iter_nstruct_from_a, NO_LOOP, 3, 0, ain, 0};
-
-    //fprintf(stderr,"rary:");rb_p(rary);
-    //fprintf(stderr,"class_of(rary):");rb_p(rb_obj_class(rary));
-
-    //vnc = na_ary_composition_for_struct(klass, rary);
-    //Data_Get_Struct(vnc, na_compose_t, nc);
-    //nary = nary_new(klass, nc->ndim, nc->shape);
-    nary = na_s_new_like(klass, rary);
-    GetNArray(nary,na);
-    //fprintf(stderr,"na->size=%lu\n",na->size);
-    //fprintf(stderr,"na->ndim=%d\n",na->ndim);
-    if (na->size>0) {
-        opt = nst_create_member_views(nary);
-        rb_funcall(nary, rb_intern("allocate"), 0);
-        na_ndloop_store_rarray2(&ndf, nary, rary, opt);
+    const VALUE definitions = nst_definitions(klass);
+    size_t shape[NA_MAX_DIMENSION];
+    int ndim = 0;
+    VALUE first = rary;
+    while (!nst_record_p(first, definitions)) {
+        if (!RB_TYPE_P(first, T_ARRAY) || ndim == NA_MAX_DIMENSION) {
+            rb_raise(nary_eShapeError, "invalid Struct record");
+        }
+        shape[ndim++] = RARRAY_LEN(first);
+        if (RARRAY_LEN(first) == 0) break;
+        first = RARRAY_AREF(first, 0);
     }
-    return nary;
+
+    volatile VALUE records = rb_ary_new();
+    nst_collect_records(rary, definitions, records, 0, ndim, shape);
+    const VALUE array = nary_new(klass, ndim, shape);
+    nst_allocate(array);
+    volatile VALUE views = RARRAY_AREF(nst_create_member_views(array), 0);
+    const size_t width = nary_element_stride(array);
+    for (long i = 0; i < RARRAY_LEN(records); i++) {
+        VALUE record = RARRAY_AREF(records, i);
+        for (long j = 0; j < RARRAY_LEN(definitions); j++) {
+            VALUE field = RARRAY_AREF(views, j);
+            const size_t offset = NUM2SIZET(RARRAY_AREF(RARRAY_AREF(definitions, j), 2));
+            RNARRAY_VIEW(field)->offset = i * width + offset;
+            na_store(field, RARRAY_AREF(record, j));
+        }
+    }
+    return array;
 }
 
 static inline VALUE
 nary_struct_s_cast(VALUE klass, VALUE rary)
 {
+    if (rb_obj_class(rary) == klass) return rary;
     return nary_struct_cast_array(klass, rary);
 }
 
@@ -749,7 +743,7 @@ nary_struct_store(VALUE self, VALUE obj)
 
 static VALUE
 //iter_struct_inspect(na_loop_t *const lp)
-iter_struct_inspect(char *ptr, size_t pos, VALUE opt)
+iter_struct_inspect(char *, size_t pos, VALUE opt)
 {
     VALUE   types, defs, def, name, elmt, vary, v, x;
     size_t  ofs;
@@ -884,6 +878,6 @@ Init_nary_struct(void)
     rb_define_singleton_method(cT, "cast", nary_struct_s_cast, 1);
     rb_define_singleton_method(cT, "[]", nary_struct_s_cast, -2);
 
-    //rb_define_method(cT, "initialize", rb_struct_initialize, -2);
+    rb_define_method(cT, "initialize", nst_initialize, -1);
     //rb_define_method(cT, "initialize_copy", rb_struct_init_copy, 1);
 }

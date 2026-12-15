@@ -11,7 +11,7 @@
   @return [Numo::<%=class_name%>]
 */
 static VALUE
-<%=c_func(1)%>(VALUE type, VALUE obj)
+<%=c_func(1)%>([[maybe_unused]] VALUE type, VALUE obj)
 {
     VALUE v;
     narray_t *na;

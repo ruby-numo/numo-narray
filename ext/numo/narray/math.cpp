@@ -1,5 +1,5 @@
 /*
-  math.c
+  math.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 1999-2020 Masahiro TANAKA
 */
@@ -94,6 +94,13 @@ static VALUE nary_math_method_missing(int argc, VALUE *argv, VALUE mod)
 	    rb_raise(rb_eTypeError,"%s is unknown for Numo::NMath",
 		     rb_class2name(type));
 	}
+
+        if (typemod == rb_mMath) {
+            ID method = rb_to_id(argv[0]);
+            if (!rb_respond_to(typemod, method) && rb_respond_to(numo_mDFloatMath, method)) {
+                typemod = numo_mDFloatMath;
+            }
+        }
 
 	ans = rb_funcall2(typemod,id_send,argc,argv);
 

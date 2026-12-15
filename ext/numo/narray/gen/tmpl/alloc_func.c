@@ -1,7 +1,8 @@
+<% lockable = is_float && !is_complex %>
 static size_t
 <%=type_name%>_memsize(const void* ptr)
 {
-    size_t size = sizeof(narray_data_t);
+    size_t size = sizeof(<%= lockable ? "numo::array_buffer" : "narray_data_t" %>);
     const narray_data_t *na = (const narray_data_t*)ptr;
 
     assert(na->base.type == NARRAY_DATA_T);
@@ -13,10 +14,8 @@ static size_t
         size += na->base.size * sizeof(dtype);
   <% end %>
     }
-    if (na->base.size > 0) {
-        if (na->base.shape != NULL && na->base.shape != &(na->base.size)) {
-            size += sizeof(size_t) * na->base.ndim;
-        }
+    if (na->base.shape != NULL && na->base.shape != &(na->base.size)) {
+        size += sizeof(size_t) * na->base.ndim;
     }
     return size;
 }
@@ -34,11 +33,8 @@ static void
         }
         na->ptr = NULL;
     }
-    if (na->base.size > 0) {
-        if (na->base.shape != NULL && na->base.shape != &(na->base.size)) {
-            xfree(na->base.shape);
-            na->base.shape = NULL;
-        }
+    if (na->base.shape != NULL && na->base.shape != &(na->base.size)) {
+        xfree(na->base.shape);
     }
     xfree(na);
 }
@@ -61,7 +57,7 @@ static void
 {
     size_t n, i;
     VALUE *a;
-    narray_data_t *na = ptr;
+    auto *na = static_cast<narray_data_t *>(ptr);
 
     if (na->ptr) {
         a = (VALUE*)(na->ptr);
@@ -72,30 +68,33 @@ static void
     }
 }
 
-static const rb_data_type_t <%=type_name%>_data_type = {
+static const rb_data_type_t <%=type_name%>_data_type = numo::data_type(
     "<%=full_class_name%>",
-    {<%=type_name%>_gc_mark, <%=type_name%>_free, <%=type_name%>_memsize,},
+    <%=type_name%>_gc_mark, <%=type_name%>_free, <%=type_name%>_memsize,
     &na_data_type,
     &<%=type_name%>_info,
-    0, // flags
-};
+    0);
 
 <% else %>
 
-static const rb_data_type_t <%=type_name%>_data_type = {
+static const rb_data_type_t <%=type_name%>_data_type = numo::data_type(
     "<%=full_class_name%>",
-    {0, <%=type_name%>_free, <%=type_name%>_memsize,},
-    &na_data_type,
+    nullptr, <%=type_name%>_free, <%=type_name%>_memsize,
+    <%= lockable ? "&numo::locked_buffer_type" : "&na_data_type" %>,
     &<%=type_name%>_info,
-    RUBY_TYPED_FROZEN_SHAREABLE, // flags
-};
+    RUBY_TYPED_FROZEN_SHAREABLE);
 
 <% end %>
 
 static VALUE
 <%=c_func(0)%>(VALUE klass)
 {
+<% if lockable %>
+    auto *buffer = ZALLOC(numo::array_buffer);
+    narray_data_t *na = &buffer->data;
+<% else %>
     narray_data_t *na = ALLOC(narray_data_t);
+<% end %>
 
     na->base.ndim = 0;
     na->base.type = NARRAY_DATA_T;

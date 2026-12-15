@@ -35,7 +35,7 @@ rb_keyword_error_new(const char *error, VALUE keys)
 	msg = "s";
     }
 
-    error_message = rb_sprintf("%s keyword%s: %"PRIsVALUE, error, msg, keys);
+    error_message = rb_sprintf("%s keyword%s: %" PRIsVALUE, error, msg, keys);
 
     return rb_exc_new_str(rb_eArgError, error_message);
 }
@@ -74,7 +74,7 @@ separate_symbol(st_data_t key, st_data_t value, st_data_t arg)
     return ST_CONTINUE;
 }
 
-VALUE
+extern "C" VALUE
 rb_extract_keywords(VALUE *orighash)
 {
     VALUE parthash[2] = {0, 0};
@@ -92,7 +92,7 @@ rb_extract_keywords(VALUE *orighash)
     return parthash[0];
 }
 
-int
+extern "C" int
 rb_get_kwargs(VALUE keyword_hash, const ID *table, int required, int optional, VALUE *values)
 {
     int i = 0, j;

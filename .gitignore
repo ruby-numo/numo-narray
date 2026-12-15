@@ -22,6 +22,7 @@ tmp
 *.bundle
 mkmf.log
 ext/numo/narray/t_*.c
+ext/numo/narray/t_*.cpp
 ext/numo/narray/numo/extconf.h
 ext/numo/narray/Makefile
 ext/numo/narray/depend

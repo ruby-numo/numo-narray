@@ -1,10 +1,13 @@
 /*
-  ndloop.c
+  ndloop.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 1999-2020 Masahiro TANAKA
 */
 
 #include <ruby.h>
+#include <ruby/thread.h>
+#include <algorithm>
+#include <atomic>
 #include "numo/narray.h"
 
 #if 0
@@ -34,6 +37,7 @@ typedef struct NA_BUFFER_COPY {
 typedef struct NA_LOOP_XARGS {
     na_loop_iter_t *iter;     // moved from na_loop_t
     na_buffer_copy_t *bufcp;  // copy data to buffer
+    numo::array_buffer *write_buffer;
     int flag;                 // NDL_READ NDL_WRITE
     bool free_user_iter;   // alloc LARG(lp,j).iter=lp->xargs[j].iter
 } na_loop_xargs_t;
@@ -72,6 +76,7 @@ typedef struct NA_MD_LOOP {
 
 static ID id_cast;
 static ID id_extract;
+static ID id_force_buffering;
 
 static inline VALUE
 nary_type_s_cast(VALUE type, VALUE obj)
@@ -83,24 +88,24 @@ static void
 print_ndfunc(ndfunc_t *nf) {
     volatile VALUE t;
     int i, k;
-    printf("ndfunc_t = 0x%"SZF"x {\n",(size_t)nf);
-    printf("  func  = 0x%"SZF"x\n", (size_t)nf->func);
-    printf("  flag  = 0x%"SZF"x\n", (size_t)nf->flag);
+    printf("ndfunc_t = 0x%" SZF "x {\n",(size_t)nf);
+    printf("  func  = 0x%" SZF "x\n", (size_t)nf->func);
+    printf("  flag  = 0x%" SZF "x\n", (size_t)nf->flag);
     printf("  nin   = %d\n", nf->nin);
     printf("  nout  = %d\n", nf->nout);
-    printf("  ain   = 0x%"SZF"x\n", (size_t)nf->ain);
+    printf("  ain   = 0x%" SZF "x\n", (size_t)nf->ain);
     for (i=0; i<nf->nin; i++) {
         t = rb_inspect(nf->ain[i].type);
         printf("  ain[%d].type = %s\n", i, StringValuePtr(t));
         printf("  ain[%d].dim = %d\n", i, nf->ain[i].dim);
     }
-    printf("  aout  = 0x%"SZF"x\n", (size_t)nf->aout);
+    printf("  aout  = 0x%" SZF "x\n", (size_t)nf->aout);
     for (i=0; i<nf->nout; i++) {
         t = rb_inspect(nf->aout[i].type);
         printf("  aout[%d].type = %s\n", i, StringValuePtr(t));
         printf("  aout[%d].dim = %d\n", i, nf->aout[i].dim);
         for (k=0; k<nf->aout[i].dim; k++) {
-            printf("  aout[%d].shape[%d] = %"SZF"u\n", i, k, nf->aout[i].shape[k]);
+            printf("  aout[%d].shape[%d] = %" SZF "u\n", i, k, nf->aout[i].shape[k]);
         }
     }
     printf("}\n");
@@ -110,7 +115,7 @@ print_ndfunc(ndfunc_t *nf) {
 static void
 print_ndloop(na_md_loop_t *lp) {
     int i,j,nd;
-    printf("na_md_loop_t = 0x%"SZF"x {\n",(size_t)lp);
+    printf("na_md_loop_t = 0x%" SZF "x {\n",(size_t)lp);
     printf("  narg = %d\n", lp->narg);
     printf("  nin  = %d\n", lp->nin);
     printf("  ndim = %d\n", lp->ndim);
@@ -118,30 +123,30 @@ print_ndloop(na_md_loop_t *lp) {
     printf("  writeback = %d\n", lp->writeback);
     printf("  init_aidx = %d\n", lp->init_aidx);
     printf("  reduce_dim = %d\n", lp->reduce_dim);
-    printf("  trans_map = 0x%"SZF"x\n", (size_t)lp->trans_map);
+    printf("  trans_map = 0x%" SZF "x\n", (size_t)lp->trans_map);
     nd = lp->ndim + lp->user.ndim;
     for (i=0; i<nd; i++) {
         printf("  trans_map[%d] = %d\n", i, lp->trans_map[i]);
     }
-    printf("  n = 0x%"SZF"x\n", (size_t)lp->n);
+    printf("  n = 0x%" SZF "x\n", (size_t)lp->n);
     nd = lp->ndim + lp->user.ndim;
     for (i=0; i<=lp->ndim; i++) {
-        printf("  n[%d] = %"SZF"u\n", i, lp->n[i]);
+        printf("  n[%d] = %" SZF "u\n", i, lp->n[i]);
     }
-    printf("  user.n = 0x%"SZF"x\n", (size_t)lp->user.n);
+    printf("  user.n = 0x%" SZF "x\n", (size_t)lp->user.n);
     if (lp->user.n) {
         for (i=0; i<=lp->user.ndim; i++) {
-            printf("  user.n[%d] = %"SZF"u\n", i, lp->user.n[i]);
+            printf("  user.n[%d] = %" SZF "u\n", i, lp->user.n[i]);
         }
     }
-    printf("  xargs = 0x%"SZF"x\n", (size_t)lp->xargs);
-    printf("  iter_ptr = 0x%"SZF"x\n", (size_t)lp->iter_ptr);
+    printf("  xargs = 0x%" SZF "x\n", (size_t)lp->xargs);
+    printf("  iter_ptr = 0x%" SZF "x\n", (size_t)lp->iter_ptr);
     printf("  user.narg = %d\n", lp->user.narg);
     printf("  user.ndim = %d\n", lp->user.ndim);
-    printf("  user.args = 0x%"SZF"x\n", (size_t)lp->user.args);
+    printf("  user.args = 0x%" SZF "x\n", (size_t)lp->user.args);
     for (j=0; j<lp->narg; j++) {
     }
-    printf("  user.opt_ptr = 0x%"SZF"x\n", (size_t)lp->user.opt_ptr);
+    printf("  user.opt_ptr = 0x%" SZF "x\n", (size_t)lp->user.opt_ptr);
     if (lp->reduce==Qnil) {
         printf("  reduce  = nil\n");
     } else {
@@ -149,43 +154,43 @@ print_ndloop(na_md_loop_t *lp) {
     }
     for (j=0; j<lp->narg; j++) {
         printf("--user.args[%d]--\n", j);
-        printf("  user.args[%d].ptr = 0x%"SZF"x\n", j, (size_t)LARG(lp,j).ptr);
-        printf("  user.args[%d].elmsz = %"SZF"d\n", j, LARG(lp,j).elmsz);
-        printf("  user.args[%d].value = 0x%"PRI_VALUE_PREFIX"x\n", j, LARG(lp,j).value);
+        printf("  user.args[%d].ptr = 0x%" SZF "x\n", j, (size_t)LARG(lp,j).ptr);
+        printf("  user.args[%d].elmsz = %" SZF "d\n", j, LARG(lp,j).elmsz);
+        printf("  user.args[%d].value = 0x%" PRI_VALUE_PREFIX "x\n", j, LARG(lp,j).value);
         printf("  user.args[%d].ndim = %d\n", j, LARG(lp,j).ndim);
-        printf("  user.args[%d].shape = 0x%"SZF"x\n", j, (size_t)LARG(lp,j).shape);
+        printf("  user.args[%d].shape = 0x%" SZF "x\n", j, (size_t)LARG(lp,j).shape);
         if (LARG(lp,j).shape) {
             for (i=0; i<LARG(lp,j).ndim; i++) {
-                printf("  user.args[%d].shape[%d] = %"SZF"d\n", j, i, LARG(lp,j).shape[i]);
+                printf("  user.args[%d].shape[%d] = %" SZF "d\n", j, i, LARG(lp,j).shape[i]);
             }
         }
-        printf("  user.args[%d].iter = 0x%"SZF"x\n", j,(size_t)lp->user.args[j].iter);
+        printf("  user.args[%d].iter = 0x%" SZF "x\n", j,(size_t)lp->user.args[j].iter);
         if (lp->user.args[j].iter) {
             for (i=0; i<lp->user.ndim; i++) {
-                printf(" &user.args[%d].iter[%d] = 0x%"SZF"x\n", j,i, (size_t)&lp->user.args[j].iter[i]);
-                printf("  user.args[%d].iter[%d].pos = %"SZF"u\n", j,i, lp->user.args[j].iter[i].pos);
-                printf("  user.args[%d].iter[%d].step = %"SZF"d\n", j,i, lp->user.args[j].iter[i].step);
-                printf("  user.args[%d].iter[%d].idx = 0x%"SZF"x\n", j,i, (size_t)lp->user.args[j].iter[i].idx);
+                printf(" &user.args[%d].iter[%d] = 0x%" SZF "x\n", j,i, (size_t)&lp->user.args[j].iter[i]);
+                printf("  user.args[%d].iter[%d].pos = %" SZF "u\n", j,i, lp->user.args[j].iter[i].pos);
+                printf("  user.args[%d].iter[%d].step = %" SZF "d\n", j,i, lp->user.args[j].iter[i].step);
+                printf("  user.args[%d].iter[%d].idx = 0x%" SZF "x\n", j,i, (size_t)lp->user.args[j].iter[i].idx);
             }
         }
         //
         printf("  xargs[%d].flag = %d\n", j, lp->xargs[j].flag);
         printf("  xargs[%d].free_user_iter = %d\n", j, lp->xargs[j].free_user_iter);
         for (i=0; i<=nd; i++) {
-            printf(" &xargs[%d].iter[%d] = 0x%"SZF"x\n", j,i, (size_t)&LITER(lp,i,j));
-            printf("  xargs[%d].iter[%d].pos = %"SZF"u\n", j,i, LITER(lp,i,j).pos);
-            printf("  xargs[%d].iter[%d].step = %"SZF"d\n", j,i, LITER(lp,i,j).step);
-            printf("  xargs[%d].iter[%d].idx = 0x%"SZF"x\n", j,i, (size_t)LITER(lp,i,j).idx);
+            printf(" &xargs[%d].iter[%d] = 0x%" SZF "x\n", j,i, (size_t)&LITER(lp,i,j));
+            printf("  xargs[%d].iter[%d].pos = %" SZF "u\n", j,i, LITER(lp,i,j).pos);
+            printf("  xargs[%d].iter[%d].step = %" SZF "d\n", j,i, LITER(lp,i,j).step);
+            printf("  xargs[%d].iter[%d].idx = 0x%" SZF "x\n", j,i, (size_t)LITER(lp,i,j).idx);
         }
-        printf("  xargs[%d].bufcp = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp);
+        printf("  xargs[%d].bufcp = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp);
         if (lp->xargs[j].bufcp) {
             printf("  xargs[%d].bufcp->ndim = %d\n", j, lp->xargs[j].bufcp->ndim);
-            printf("  xargs[%d].bufcp->elmsz = %"SZF"d\n", j, lp->xargs[j].bufcp->elmsz);
-            printf("  xargs[%d].bufcp->n = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp->n);
-            printf("  xargs[%d].bufcp->src_ptr = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp->src_ptr);
-            printf("  xargs[%d].bufcp->buf_ptr = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp->buf_ptr);
-            printf("  xargs[%d].bufcp->src_iter = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp->src_iter);
-            printf("  xargs[%d].bufcp->buf_iter = 0x%"SZF"x\n", j, (size_t)lp->xargs[j].bufcp->buf_iter);
+            printf("  xargs[%d].bufcp->elmsz = %" SZF "d\n", j, lp->xargs[j].bufcp->elmsz);
+            printf("  xargs[%d].bufcp->n = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp->n);
+            printf("  xargs[%d].bufcp->src_ptr = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp->src_ptr);
+            printf("  xargs[%d].bufcp->buf_ptr = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp->buf_ptr);
+            printf("  xargs[%d].bufcp->src_iter = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp->src_iter);
+            printf("  xargs[%d].bufcp->buf_iter = 0x%" SZF "x\n", j, (size_t)lp->xargs[j].bufcp->buf_iter);
         }
     }
     printf("}\n");
@@ -397,6 +402,7 @@ ndloop_alloc(na_md_loop_t *lp, ndfunc_t *nf, VALUE args,
         LARG(lp,j).ndim = 0;
         lp->xargs[j].iter = &(iter[(max_nd+1)*j]);
         lp->xargs[j].bufcp = NULL;
+        lp->xargs[j].write_buffer = nullptr;
         lp->xargs[j].flag = (j<lp->nin) ? NDL_READ : NDL_WRITE;
         lp->xargs[j].free_user_iter = 0;
     }
@@ -452,6 +458,11 @@ ndloop_release(VALUE vlp)
     na_md_loop_t *lp = (na_md_loop_t*)(vlp);
 
     for (j=0; j < lp->narg; j++) {
+        if (auto *buffer = lp->xargs[j].write_buffer) {
+            buffer->active_writers().fetch_sub(1, std::memory_order_release);
+        }
+    }
+    for (j=0; j < lp->narg; j++) {
         v = LARG(lp,j).value;
         if (IsNArray(v)) {
             na_release_lock(v);
@@ -495,7 +506,7 @@ ndloop_check_shape(na_md_loop_t *lp, int nf_dim, narray_t *na)
                 lp->n[i] = n;
             } else if (lp->n[i] != n) {
                 // inconsistent array shape
-                rb_raise(nary_eShapeError,"shape1[%d](=%"SZF"u) != shape2[%d](=%"SZF"u)",
+                rb_raise(nary_eShapeError,"shape1[%d](=%" SZF "u) != shape2[%d](=%" SZF "u)",
                          i, lp->n[i], k, n);
             }
         }
@@ -516,6 +527,14 @@ ndloop_set_stepidx(na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rwflag)
 
     LARG(lp,j).value = vna;
     LARG(lp,j).elmsz = nary_element_stride(vna);
+    if (rwflag & NDL_WRITE) {
+        auto *buffer = numo::get_buffer(vna);
+        if (buffer) {
+            // Some stores yield to Ruby while retaining the pointer.
+            buffer->active_writers().fetch_add(1, std::memory_order_acq_rel);
+            lp->xargs[j].write_buffer = buffer;
+        }
+    }
     if (rwflag == NDL_READ) {
         LARG(lp,j).ptr = na_get_pointer_for_read(vna);
     } else
@@ -536,7 +555,7 @@ ndloop_set_stepidx(na_md_loop_t *lp, int j, VALUE vna, int *dim_map, int rwflag)
             rb_bug("cannot read no-data NArray");
             rb_raise(rb_eRuntimeError,"cannot read no-data NArray");
         }
-        // through
+        [[fallthrough]];
     case NARRAY_FILEMAP_T:
         s = LARG(lp,j).elmsz;
         for (k=na->ndim; k--;) {
@@ -877,7 +896,7 @@ ndfunc_contract_loop(na_md_loop_t *lp)
             }
         }
         if (success) {
-            //printf("contract i=%d-th and %d-th, lp->n[%d]=%"SZF"d, lp->n[%d]=%"SZF"d\n",
+            //printf("contract i=%d-th and %d-th, lp->n[%d]=%" SZF "d, lp->n[%d]=%" SZF "d\n",
             //       i-1,i, i,lp->n[i], i-1,lp->n[i-1]);
             // contract (i-1)-th and i-th dimension
             lp->n[i] *= lp->n[i-1];
@@ -962,6 +981,7 @@ ndfunc_set_bufcp(na_md_loop_t *lp, unsigned int loop_spec)
     ssize_t n, sz, elmsz, stride, n_total; //, last_step;
     size_t *buf_shape;
     na_loop_iter_t *buf_iter=NULL, *src_iter;
+    const bool force_buffering = RTEST(rb_thread_local_aref(rb_thread_current(), id_force_buffering));
 
     //if (loop_spec==0) return;
 
@@ -976,6 +996,13 @@ ndfunc_set_bufcp(na_md_loop_t *lp, unsigned int loop_spec)
         ndim = nd = LARG(lp,j).ndim;
         sz = elmsz = LARG(lp,j).elmsz;
         src_iter = LARG(lp,j).iter;
+        const VALUE array = LARG(lp,j).value;
+        const bool packed_field = IsNArray(array) && RNARRAY_TYPE(array) == NARRAY_VIEW_T &&
+            rb_obj_class(array) != rb_obj_class(RNARRAY_VIEW(array)->data);
+        const bool force_input = force_buffering && lp->xargs[j].flag == NDL_READ &&
+            LARG(lp,j).ptr && IsNArray(array) &&
+            !RTEST(rb_obj_is_kind_of(array, numo_cBit)) &&
+            !RTEST(rb_obj_is_kind_of(array, numo_cRObject));
         //last_step = src_iter[ndim-1].step;
         f = 0;
         zero_step = 1;
@@ -1010,7 +1037,7 @@ ndfunc_set_bufcp(na_md_loop_t *lp, unsigned int loop_spec)
         }
         //printf("[j=%d f=%d loop_spec=%d zero_step=%d]\n",j,f,loop_spec,zero_step);
 
-        if (zero_step) {
+        if (n_total == 0 || (zero_step && !packed_field)) {
             // no buffer needed
             continue;
         }
@@ -1019,10 +1046,10 @@ ndfunc_set_bufcp(na_md_loop_t *lp, unsigned int loop_spec)
 
 
         // over loop_spec or reduce_loop is not contiguous
-        if (f & loop_spec || (lp->reduce_dim > 1 && ndim > 0)) {
+        if (force_input || packed_field || (f & loop_spec) || (lp->reduce_dim > 1 && ndim > 0)) {
             //printf("(buf,nd=%d)",nd);
             buf_iter = ALLOC_N(na_loop_iter_t,nd+3);
-            buf_shape = ALLOC_N(size_t,nd);
+            buf_shape = nd > 0 ? ALLOC_N(size_t,nd) : nullptr;
             buf_iter[nd].pos = 0;
             buf_iter[nd].step = 0;
             buf_iter[nd].idx = NULL;
@@ -1047,7 +1074,7 @@ ndfunc_set_bufcp(na_md_loop_t *lp, unsigned int loop_spec)
             LARG(lp,j).iter = buf_iter;
             //printf("in ndfunc_set_bufcp(1): lp->user.args[%d].iter=%lx\n",j,(size_t)(LARG(lp,j).iter));
             LBUFCP(lp,j)->src_ptr = LARG(lp,j).ptr;
-            LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = xmalloc(sz);
+            LARG(lp,j).ptr = LBUFCP(lp,j)->buf_ptr = static_cast<char *>(xmalloc(sz));
             //printf("(LBUFCP(lp,%d)->buf_ptr=%lx)\n",j,(size_t)(LBUFCP(lp,j)->buf_ptr));
         }
     }
@@ -1193,7 +1220,7 @@ ndloop_copy_from_buffer(na_buffer_copy_t *lp)
 
 
 static void
-ndfunc_write_back(ndfunc_t *nf, na_md_loop_t *lp, VALUE orig_args, VALUE results)
+ndfunc_write_back(ndfunc_t *, na_md_loop_t *lp, VALUE orig_args, VALUE results)
 {
     VALUE src, dst;
 
@@ -1249,6 +1276,128 @@ ndloop_extract(VALUE results, ndfunc_t *nf)
 static void
 loop_narray(ndfunc_t *nf, na_md_loop_t *lp);
 
+struct ndloop_unary_job {
+    na_iter_func_t func;
+    na_loop_t user;
+    numo::array_buffer *locked_buffer = nullptr;
+    size_t completed = 0;
+    bool started = false;
+    std::atomic<bool> interrupted{false};
+};
+
+static void *
+ndloop_unary_without_gvl(void *arg)
+{
+    auto *job = static_cast<ndloop_unary_job *>(arg);
+    job->started = true;
+    na_loop_t user = job->user;
+    na_loop_args_t args[2] = {user.args[0], user.args[1]};
+    na_loop_iter_t iter[2] = {*args[0].iter, *args[1].iter};
+    size_t chunk;
+    const size_t count = user.n[0];
+    user.n = &chunk;
+    user.args = args;
+    args[0].iter = &iter[0];
+    args[1].iter = &iter[1];
+    iter[0].pos += iter[0].step * job->completed;
+    iter[1].pos += iter[1].step * job->completed;
+    while (job->completed < count && !job->interrupted.load(std::memory_order_relaxed)) {
+        chunk = std::min(count - job->completed, size_t{8192});
+        job->func(&user);
+        iter[0].pos += iter[0].step * chunk;
+        iter[1].pos += iter[1].step * chunk;
+        job->completed += chunk;
+    }
+    if (job->locked_buffer) numo::unlock_buffer(*job->locked_buffer);
+    return nullptr;
+}
+
+static void
+ndloop_interrupt_unary(void *arg)
+{
+    static_cast<ndloop_unary_job *>(arg)->interrupted.store(true, std::memory_order_relaxed);
+}
+
+static VALUE
+ndloop_call_locked_unary(VALUE arg)
+{
+    auto *job = reinterpret_cast<ndloop_unary_job *>(arg);
+    // A Ruby signal handler can write to this buffer after the lock is released.
+    rb_thread_call_without_gvl2(ndloop_unary_without_gvl, job, ndloop_interrupt_unary, job);
+    return Qnil;
+}
+
+static VALUE
+ndloop_unlock_skipped_unary(VALUE arg)
+{
+    auto *job = reinterpret_cast<ndloop_unary_job *>(arg);
+    if (!job->started) numo::unlock_buffer(*job->locked_buffer);
+    return Qnil;
+}
+
+static bool
+ndloop_run_locked_unary(ndloop_unary_job &job, numo::array_buffer &buffer)
+{
+    const size_t count = job.user.n[0];
+    job.locked_buffer = &buffer;
+    const VALUE arg = reinterpret_cast<VALUE>(&job);
+    do {
+        if (!numo::try_lock_buffer(buffer)) {
+            job.user.args[0].ptr = na_get_pointer_for_read(job.user.args[0].value);
+            return false;
+        }
+        job.completed = 0;
+        job.started = false;
+        job.interrupted.store(false, std::memory_order_relaxed);
+        job.user.args[0].ptr = buffer.data.ptr;
+        if (!job.user.args[0].ptr) {
+            numo::unlock_buffer(buffer);
+            rb_raise(rb_eRuntimeError, "cannot read unallocated NArray");
+        }
+        rb_ensure(ndloop_call_locked_unary, arg, ndloop_unlock_skipped_unary, arg);
+        rb_thread_check_ints();
+        if (!job.started) {
+            // Ruby can skip the callback when an interrupt is masked.
+            job.user.args[0].ptr = na_get_pointer_for_read(job.user.args[0].value);
+            return false;
+        }
+        // Recompute interrupted work under a new lock to read one version of the input.
+    } while (job.completed < count);
+    return true;
+}
+
+static bool
+ndloop_run_unary(ndfunc_t *nf, na_md_loop_t *lp)
+{
+    if (!NDF_TEST(nf, NDF_NOGVL) || lp->ndim != 0 || lp->user.ndim != 1 ||
+        lp->narg != 2 || lp->user.n[0] < 65536 || lp->writeback >= 0) {
+        return false;
+    }
+    const auto &input = LARG(lp, 0);
+    const auto &output = LARG(lp, 1);
+    if (input.value == output.value ||
+        RNARRAY_TYPE(output.value) != NARRAY_DATA_T ||
+        LBUFCP(lp, 0) || LBUFCP(lp, 1) || input.iter->idx || output.iter->idx) {
+        return false;
+    }
+    const VALUE backing = RNARRAY_TYPE(input.value) == NARRAY_VIEW_T ?
+        RNARRAY_VIEW(input.value)->data : input.value;
+    if (RNARRAY_TYPE(backing) != NARRAY_DATA_T) {
+        return false;
+    }
+    auto *buffer = numo::get_buffer(backing);
+    if (buffer && buffer->active_writers().load(std::memory_order_acquire) > 0) return false;
+    ndloop_unary_job job{nf->func, lp->user};
+    if (!OBJ_FROZEN(backing)) {
+        return buffer && buffer->data.owned && ndloop_run_locked_unary(job, *buffer);
+    }
+    do {
+        job.interrupted.store(false, std::memory_order_relaxed);
+        rb_thread_call_without_gvl(ndloop_unary_without_gvl, &job, ndloop_interrupt_unary, &job);
+    } while (job.completed < lp->user.n[0]);
+    return true;
+}
+
 static VALUE
 ndloop_run(VALUE vlp)
 {
@@ -1294,7 +1443,9 @@ ndloop_run(VALUE vlp)
     }
 
     // loop
-    (*(lp->loop_func))(nf, lp);
+    if (!ndloop_run_unary(nf, lp)) {
+        (*(lp->loop_func))(nf, lp);
+    }
 
     //if (na_debug_flag) {
     //    printf("-- after loop --\n");
@@ -1502,7 +1653,7 @@ na_info_str(VALUE ary)
     rb_str_cat(buf,"#shape=[",8);
     if (nd>0) {
         for (i=0;;) {
-            sprintf(tmp,"%"SZF"u",na->shape[i]);
+            sprintf(tmp,"%" SZF "u",na->shape[i]);
             rb_str_cat2(buf,tmp);
             if (++i==nd) break;
             rb_str_cat(buf,",",1);
@@ -1520,19 +1671,18 @@ na_info_str(VALUE ary)
 extern int ncol, nrow;
 
 static void
-loop_inspect(ndfunc_t *nf, na_md_loop_t *lp)
+loop_inspect(ndfunc_t *, na_md_loop_t *lp)
 {
     int nd, i, ii;
     size_t *c;
     int col=0, row=0;
     long len;
     VALUE str;
-    na_text_func_t func = (na_text_func_t)(nf->func);
+    na_text_func_t func = *static_cast<na_text_func_t *>(lp->user.opt_ptr);
     VALUE buf, opt;
 
     nd = lp->ndim;
     buf = lp->loop_opt;
-    //opt = *(VALUE*)(lp->user.opt_ptr);
     opt = lp->user.option;
 
     for (i=0; i<nd; i++) {
@@ -1607,7 +1757,7 @@ na_ndloop_inspect(VALUE nary, na_text_func_t func, VALUE opt)
     na_md_loop_t lp;
     VALUE buf;
     ndfunc_arg_in_t ain[3] = {{Qnil,0},{sym_loop_opt},{sym_option}};
-    ndfunc_t nf = { (na_iter_func_t)func, NO_LOOP, 3, 0, ain, 0 };
+    ndfunc_t nf = { nullptr, NO_LOOP, 3, 0, ain, nullptr };
     //nf = ndfunc_alloc(NULL, NO_LOOP, 1, 0, Qnil);
 
     buf = na_info_str(nary);
@@ -1625,7 +1775,7 @@ na_ndloop_inspect(VALUE nary, na_text_func_t func, VALUE opt)
     //ndloop_cast_args(nf, args);
 
     // allocate ndloop struct
-    ndloop_alloc(&lp, &nf, args, NULL, 0, loop_inspect);
+    ndloop_alloc(&lp, &nf, args, &func, 0, loop_inspect);
 
     rb_ensure(ndloop_run, (VALUE)&lp, ndloop_release, (VALUE)&lp);
 
@@ -1819,7 +1969,8 @@ loop_narray_to_rarray(ndfunc_t *nf, na_md_loop_t *lp)
     //fprintf(stderr,"in loop_narray_to_rarray, nd=%d\n",nd);
 
     a = ALLOCA_N(VALUE, nd+1);
-    a[0] = a0 = lp->loop_opt;
+    a0 = lp->loop_opt;
+    a[0] = a0;
 
     // loop body
     for (i=0;;) {
@@ -1964,9 +2115,33 @@ na_ndloop_with_index(nf, argc, va_alist)
 }
 
 
+static VALUE
+ndloop_yield_buffered(VALUE)
+{
+    return rb_yield(Qnil);
+}
+
+static VALUE
+ndloop_restore_buffering(VALUE previous)
+{
+    return rb_thread_local_aset(rb_thread_current(), id_force_buffering, previous);
+}
+
+static VALUE
+ndloop_with_buffering(VALUE)
+{
+    if (!rb_block_given_p()) rb_raise(rb_eArgError, "a block is required");
+    const VALUE thread = rb_thread_current();
+    const VALUE previous = rb_thread_local_aref(thread, id_force_buffering);
+    rb_thread_local_aset(thread, id_force_buffering, Qtrue);
+    return rb_ensure(ndloop_yield_buffered, Qnil, ndloop_restore_buffering, previous);
+}
+
 void
 Init_nary_ndloop(void)
 {
     id_cast    = rb_intern("cast");
     id_extract = rb_intern("extract");
+    id_force_buffering = rb_intern("__numo_force_buffering__");
+    rb_define_singleton_method(cNArray, "with_buffering", ndloop_with_buffering, 0);
 }

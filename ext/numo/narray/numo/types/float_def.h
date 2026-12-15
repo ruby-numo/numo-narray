@@ -32,3 +32,16 @@
 #ifndef M_LN10
 #define M_LN10         2.30258509299404568402  /* log_e 10 */
 #endif
+
+#define m_csc(x)   m_reciprocal(m_sin(x))
+#define m_sec(x)   m_reciprocal(m_cos(x))
+#define m_cot(x)   m_reciprocal(m_tan(x))
+#define m_csch(x)  m_reciprocal(m_sinh(x))
+#define m_sech(x)  m_reciprocal(m_cosh(x))
+#define m_coth(x)  m_reciprocal(m_tanh(x))
+#define m_acsc(x)  m_asin(m_reciprocal(x))
+#define m_asec(x)  m_acos(m_reciprocal(x))
+#define m_acot(x)  m_atan(m_reciprocal(x))
+#define m_acsch(x) m_asinh(m_reciprocal(x))
+#define m_asech(x) m_acosh(m_reciprocal(x))
+#define m_acoth(x) m_atanh(m_reciprocal(x))

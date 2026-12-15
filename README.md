@@ -31,7 +31,8 @@ All documents are primitive.
 
 ### Requirement
 
-Ruby ver 2.2 and later.
+Ruby ver 2.2 and later. Building the native extension requires a C++ compiler
+that accepts `-std=c++23`.
 
 ### Ubuntu, Debian, Bash on Windows
 
@@ -68,6 +69,9 @@ For more examples, check out the **narray version of 100 numpy exercises**.
   - [Reproducible version](https://mybinder.org/v2/gh/ruby-numo/numo-narray/HEAD?filepath=100-narray-exercises.ipynb) of the 100 exercises (With this, you can try narray without creating an environment locally.)
 
 ### Special values in `Numo::DFloat`
+
+The real and complex floating-point dtypes also expose `NAN`, `INF` for
+positive infinity, and `EPS` as an alias for machine `EPSILON`.
 
 `Numo::DFloat` provides Ruby `Float` constants for signed infinities and
 quiet NaNs with distinct IEEE 754 binary64 payloads. You can use them when
@@ -108,6 +112,57 @@ bundle exec ruby -Ilib examples/dfloat_selection.rb
 The [missing-value plan](doc/dfloat_missing_values_plan.rdoc) describes proposed
 selection, interpolation, and window reduction behavior.
 
+### Array operations
+
+`squeeze`, `ravel`, and `flatten_dim` reshape axes. `take`, `put`,
+`compress`, and `roll` operate in logical index order by default.
+`choose` and `Numo::NArray.select` broadcast their choices.
+
+`searchsorted`, `partition`, `unique`, and `intersect1d` provide ordered
+search, partial sorting, and set operations. `pad` supports constant, edge,
+wrap, reflect, and symmetric modes. `interp` performs linear interpolation
+between sample coordinates and supports periodic coordinates.
+
+`Numo::NArray.meshgrid` creates Cartesian grids. `histcount` returns bin counts
+and edges. `Numo::NMath` provides reciprocal trigonometric and hyperbolic
+functions along with their inverses for real and complex inputs.
+
+### Packed records and binary data
+
+```ruby
+record = Numo::Struct.new("Reading") do
+  int32 :sensor
+  dfloat :value
+end
+readings = record[[1, 2.5], [2, 3.75]]
+readings.value[0] = 4.25
+restored = Marshal.load(Marshal.dump(readings))
+```
+
+Struct fields share the packed record buffer. Named record classes support
+Marshal round trips. Binary imports copy into aligned array storage.
+`store_binary` copies bytes into the receiver or view
+and accepts `byte_order: :native`, `:little`, or `:big`. The optional second
+argument is the source byte offset. Complex byte order applies to the real
+and imaginary components individually.
+
+```ruby
+values = Numo::DFloat.new(2)
+values.store_binary([1.5, 2.5].pack("G*"), byte_order: :big)
+```
+
+A multidimensional integer index selects flat positions with the shape of
+the index. This supports `array[array.sort_index(axis: 0)]` and assignment
+through the same index. Floating `floor` keeps the array's dtype and follows
+the usual floating-point rules for signed zero, infinity, and NaN.
+
+Floating and complex dtypes expose their math functions directly, including
+`Numo::DFloat.sin(values)`. Large out-of-place unary math operations on
+`DFloat` and `SFloat` can release Ruby's global VM lock during computation.
+On mutable arrays, the operation locks the backing buffer against writes,
+including writes through other views. Other buffers can be used concurrently.
+An interrupted operation releases its buffer lock and leaves the input intact.
+
 ## Development
 
 ### Build
@@ -119,6 +174,8 @@ bundle install
 bundle exec rake compile
 ```
 
+The extension builds with `-std=c++23 -Wall -Wextra -Wpedantic`.
+
 ### Run tests
 
 ```shell
@@ -128,6 +185,10 @@ bundle exec rake test
 The Ractor tests use `Ractor#value` on Ruby 4 and fall back to `Ractor#take`
 on Ruby 3. They check that mutable arrays are copied, shareable frozen arrays
 keep their identity, and parallel computations return equal results.
+
+`Numo::NArray.with_buffering { operation }` stages eligible numeric inputs
+in temporary buffers within the calling fiber. This exercises the buffered
+implementation during testing.
 
 Tips: You may run tests defined in a specified line as:
 

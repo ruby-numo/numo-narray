@@ -1,13 +1,18 @@
+Todo 12/15/2026
+
+# Misc
 
 - [x] copy to buffer if non-contiguous.gc
+
 - [x] contract contiguous dimensions.gc
 
-- [ ] transpose and flatten reduce dimeinsion to last user dimension. -- almost done.
+- [x] Transpose and flatten reduction axes. Verified multi-axis reductions on a transposed and reversed view against NumPy.
 
-- [ ] NArray with 1-d index and md-shape??
-- [ ] enable a[a.sort_index] == a.sort for multi-dimensional array -- perhaps done.
+- [x] Shaped integer indices gather and assign flat positions in index shape.
 
-- [ ] specify Input/Overwrite array -- already has OVERWRITE
+- [x] Verify that multidimensional sort indices gather the sorted values, including axis-specific sorts.
+
+- [x] specify Input/Overwrite array with OVERWRITE
 
 - [x] accept int-array as index argument of aref.gc
 
@@ -15,9 +20,11 @@
 
 - [x] Complex#seq allows complex stepgc
 
-- [ ] Frozen array -- checking OBJ_FROZEN.
+- [x] Frozen array checks for data writes and in-place reshape
 
-- [ ] Marshaling -- perhaps done except Bit, Struct.
+- [x] Marshal numeric arrays, RObject, and Bit views
+
+- [x] Restore packed Struct allocation, literal casting, and Marshal round trips.
 
 - [x] inspect Enumerable#step objectgc
 
@@ -25,7 +32,7 @@
 
 - [x] propagate_nan for min,max,sum,...gc
 
-- [ ] parsing keyword arguments -- use ruby api.
+- [x] Parse keyword arguments with the Ruby API
 
 - [x] use erbpp2gc
 
@@ -39,90 +46,92 @@
 
 - [x] reshape!gc
 
+- [x] flatten_dim
 
-- [ ] flatten_dim
+- [x] zeros_like and ones_like
 
-- [ ] name of new_zeros, zeros_like etc.
+- [x] Expose dtype math as class methods, including `Numo::DFloat.sin`.
 
-- [ ] NMath.sin => DFloat.sin ??
+- [x] Handle scalar and implicit contiguous views in layout checks.
 
-- [ ] contiguous if na_view->stridx == NULL ?
+- [x] Support source byte order in `store_binary` and preserve view storage.
 
-- [ ] store_binary with bite_swap.
+- [x] Verify that old RObject buffers keep young elements alive. Ruby scans the existing write-barrier-unprotected TypedData buffers.
 
-- [ ] write barrier?
+- [x] Keep `reduce` in the public `RNArray` layout for native extension compatibility.
 
-- [ ] move "reduce" field from RNArray to RNArrayView?
+- [x] Keep the public data and view layouts. Share element-stride logic across both.
 
-- [ ] unify RNArrayBase and RNArrayView structure??
+- [x] Lock mutable floating-point backing buffers during native reads and synchronize writes through every view.
 
+- [x] Release the GVL for large eligible unary real math with private outputs, including internally locked mutable inputs.
 
-- [ ] Thread-locked array??
+- [x] Use aligned numeric buffers for packed fields and alignment-safe scalar access and binary copying.
 
-- [ ] use rb_thread_call_without_gvl??
+- [x] Add fiber-scoped diagnostic buffering through `Numo::NArray.with_buffering`.
 
+- [x] Refresh SFMT seeding and synchronize its state while preserving the seeded stream.
 
-- [ ] alignment
+- [x] Release the GVL in eligible unary real kernels.
 
-- [ ] force buffering option
+- [x] Process interrupts between chunks of eligible unary real kernels.
 
-- [ ] update MT Random Number Generator
+- [x] Keep floating `floor` compatible with C99 and NumPy. Verify floating dtype, signed zero, infinity, and NaN.
 
-- [ ] GVL release
-- [ ] Ctrl-C stop during method
-
-- [ ] floor method should be same as Ruby floor or C99 floor ??
 
 # constants
 
-- [ ] NAN
-- [ ] INF
-- [ ] EPS
+- [x] NAN
+- [x] INF
+- [x] EPS
+
 
 # Matlab method
 
 - [x] logspace
-- [ ] meshgrid
+- [x] meshgrid
 - [x] rot90  
 - [x] rad2deg
 - [x] deg2rad
 - [x] expm1
-- [ ] histcount
+- [x] histcount
+
 
 # from numpy
 
 - [x] <<,>> 
 - [x] swapaxis
-- [ ] squeeze
+- [x] squeeze
 - [x] trace
 - [x] ptp 
 - [x] clip 
-- [ ] ravel
-- [ ] take
-- [ ] put
-- [ ] choose choise
-- [ ] select
-- [ ] partition
-- [ ] searchsorted / bsearch
-- [ ] compress
-- [ ] pad
+- [x] ravel
+- [x] take
+- [x] put
+- [x] choose
+- [x] select
+- [x] partition
+- [x] searchsorted
+- [x] compress
+- [x] pad (constant, edge, wrap, reflect, symmetric)
 - [x] tile
 - [x] copysign
 - [x] bincount
-- [ ] unique
-- [ ] roll
+- [x] unique (flattened values)
+- [x] roll
 - [x] repeat
-- [ ] logical_and/or/not - Bit & | ^
-- [ ] minimum,maximum
-- [ ] shuffle
-- [ ] interp
-- [ ] intersect1d
-- [ ] asarray  - cast
-- [ ] persentile
+- [x] logical_and/or/not on Bit
+- [x] minimum,maximum
+- [x] shuffle
+- [x] interp
+- [x] intersect1d
+- [x] asarray
+- [x] percentile (scalar percentiles)
+
 
 # Math
 
-- [ ] csc,sec,cot
-- [ ] csch,sech,coth
-- [ ] acsc,asec,acot
-- [ ] acsch,asech,acoth
+- [x] csc,sec,cot
+- [x] csch,sech,coth
+- [x] acsc,asec,acot
+- [x] acsch,asech,acoth

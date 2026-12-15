@@ -1,14 +1,14 @@
 /*
-  data.c
+  data.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 1999-2020 Masahiro TANAKA
 */
 
 #include <ruby.h>
+#include <algorithm>
 #include "numo/narray.h"
 #include "numo/template.h"
 
-static ID id_mulsum;
 static ID id_store;
 static ID id_swap_byte;
 
@@ -40,7 +40,7 @@ static ID id_swap_byte;
     } else {                                       \
         if (idx2) {                                \
             for (; i--;) {                         \
-                proc(p1, (p1+*idx2));              \
+                proc(p1, (p2+*idx2));              \
                 p1 += s1;                          \
                 idx2++;                            \
             }                                      \
@@ -83,26 +83,52 @@ na_store(VALUE self, VALUE src)
 
 // ---------------------------------------------------------------------
 
-#define m_swap_byte(q1,q2)       \
-    {                            \
-        size_t j;                \
-        memcpy(b1,q1,e);         \
-        for (j=0; j<e; j++) {    \
-            b2[e-1-j] = b1[j];   \
-        }                        \
-        memcpy(q2,b2,e);         \
+extern VALUE numo_cStruct;
+
+void
+na_byteswap_buffer(VALUE dtype, char *bytes, size_t count, size_t stride)
+{
+    if (RTEST(rb_class_inherited_p(dtype, numo_cStruct))) {
+        VALUE definitions = rb_const_get(dtype, rb_intern("DEFINITIONS"));
+        for (long i = 0; i < RARRAY_LEN(definitions); i++) {
+            const VALUE field = RARRAY_AREF(definitions, i);
+            const VALUE member = RARRAY_AREF(field, 1);
+            const VALUE member_type = rb_obj_class(member);
+            const size_t field_offset = NUM2SIZET(RARRAY_AREF(field, 2));
+            const size_t field_size = NUM2SIZET(RARRAY_AREF(field, 3));
+            const size_t width = na_dtype_elmsz(member_type);
+            for (size_t offset = 0; offset < field_size; offset += width) {
+                na_byteswap_buffer(member_type, bytes + field_offset + offset, count, stride);
+            }
+        }
+        return;
     }
+    size_t width = na_dtype_elmsz(dtype);
+    size_t components = 1;
+    if (RTEST(rb_class_inherited_p(dtype, numo_cSComplex)) ||
+        RTEST(rb_class_inherited_p(dtype, numo_cDComplex))) {
+        width /= 2;
+        components = 2;
+    }
+    if (width < 2) return;
+    for (size_t i = 0; i < count; i++) {
+        char *element = bytes + i * stride;
+        for (size_t component = 0; component < components; component++, element += width) {
+            std::reverse(element, element + width);
+        }
+    }
+}
 
 static void
 iter_swap_byte(na_loop_t *const lp)
 {
-    char   *b1, *b2;
-    size_t  e;
-
-    e = lp->args[0].elmsz;
-    b1 = ALLOCA_N(char, e);
-    b2 = ALLOCA_N(char, e);
-    LOOP_UNARY_PTR(lp,m_swap_byte);
+    const size_t width = lp->args[0].elmsz;
+    const VALUE dtype = rb_obj_class(lp->args[0].value);
+    const auto swap_copy = [=](const char *src, char *dest) {
+        if (src != dest) memcpy(dest, src, width);
+        na_byteswap_buffer(dtype, dest, 1, width);
+    };
+    LOOP_UNARY_PTR(lp,swap_copy);
 }
 
 static VALUE
@@ -173,6 +199,93 @@ check_axis(int axis, int ndim)
         axis += ndim;
     }
     return axis;
+}
+
+/* Remove selected singleton dimensions while sharing the original data. */
+static VALUE
+na_squeeze(int argc, VALUE *argv, VALUE self)
+{
+    VALUE axis, keywords;
+    int nargs = rb_scan_args(argc, argv, "01:", &axis, &keywords);
+    if (!NIL_P(keywords)) {
+        ID key = rb_intern("axis");
+        VALUE value;
+        if (rb_get_kwargs(keywords, &key, 0, 1, &value)) {
+            if (nargs != 0) {
+                rb_raise(rb_eArgError, "axis was specified twice");
+            }
+            axis = value;
+        }
+    }
+
+    narray_t *na;
+    GetNArray(self, na);
+    const int ndim = na->ndim;
+    bool remove[NA_MAX_DIMENSION] = {};
+    int kept = ndim;
+
+    if (NIL_P(axis)) {
+        for (int dim = 0; dim < ndim; ++dim) {
+            if (na->shape[dim] == 1) {
+                remove[dim] = true;
+                --kept;
+            }
+        }
+    } else {
+        const bool multiple = RB_TYPE_P(axis, T_ARRAY);
+        const long count = multiple ? RARRAY_LEN(axis) : 1;
+        for (long i = 0; i < count; ++i) {
+            const VALUE entry = multiple ? RARRAY_AREF(axis, i) : axis;
+            if (!RB_TYPE_P(entry, T_FIXNUM) && !RB_TYPE_P(entry, T_BIGNUM)) {
+                rb_raise(rb_eArgError, "squeeze axes must be integers");
+            }
+            const int requested = NUM2INT(entry);
+            if (ndim == 0 && !multiple && (requested == 0 || requested == -1)) {
+                return self;
+            }
+            int dim = check_axis(requested, ndim);
+            if (TEST_COLUMN_MAJOR(self)) {
+                dim = ndim - 1 - dim;
+            }
+            if (remove[dim]) {
+                rb_raise(rb_eArgError, "duplicate squeeze axis");
+            }
+            if (na->shape[dim] != 1) {
+                rb_raise(nary_eShapeError, "squeeze axis must have length one");
+            }
+            remove[dim] = true;
+            --kept;
+        }
+    }
+
+    if (kept == ndim) {
+        return self;
+    }
+
+    VALUE view = na_make_view(self);
+    narray_view_t *nv;
+    GetNArrayView(view, nv);
+    int dest = 0;
+    for (int dim = 0; dim < ndim; ++dim) {
+        if (remove[dim]) {
+            const stridx_t entry = nv->stridx[dim];
+            if (SDX_IS_INDEX(entry)) {
+                size_t *index = SDX_GET_INDEX(entry);
+                nv->offset += index[0];
+                xfree(index);
+            }
+        } else {
+            nv->base.shape[dest] = nv->base.shape[dim];
+            nv->stridx[dest] = nv->stridx[dim];
+            ++dest;
+        }
+    }
+    if (kept <= 1 && ndim > 1) {
+        xfree(nv->base.shape);
+        nv->base.shape = &nv->base.size;
+    }
+    nv->base.ndim = kept;
+    return OBJ_FROZEN(self) ? rb_obj_freeze(view) : view;
 }
 
 /*
@@ -396,6 +509,7 @@ na_reshape_bang(int argc, VALUE *argv, VALUE self)
     stridx_t *stridx;
     int i;
 
+    rb_check_frozen(self);
     if (na_check_contiguous(self)==Qfalse) {
         rb_raise(rb_eStandardError, "cannot change shape of non-contiguous NArray");
     }
@@ -522,7 +636,9 @@ na_flatten_dim(VALUE self, int sd)
             }
         }
         // flat dimension == last dimension
-        if (RTEST(na_check_ladder(self,sd))) {
+        if (shape[sd] == 0) {
+            SDX_SET_STRIDE(na2->stridx[sd], nary_element_stride(self));
+        } else if (RTEST(na_check_ladder(self,sd))) {
             na2->stridx[sd] = na1->stridx[nd-1];
         } else {
             // set index
@@ -570,6 +686,18 @@ VALUE
 na_flatten(VALUE self)
 {
     return na_flatten_dim(self,0);
+}
+
+/* Keep dimensions before axis and flatten the remaining dimensions. */
+static VALUE
+na_flatten_from_axis(VALUE self, VALUE axis)
+{
+    if (!RB_TYPE_P(axis, T_FIXNUM) && !RB_TYPE_P(axis, T_BIGNUM)) {
+        rb_raise(rb_eArgError, "flatten axis must be an integer");
+    }
+    narray_t *na;
+    GetNArray(self, na);
+    return na_flatten_dim(self, check_axis(NUM2INT(axis), na->ndim));
 }
 
 //----------------------------------------------------------------------
@@ -688,15 +816,15 @@ na_diagonal(int argc, VALUE *argv, VALUE self)
         k0 = 0;
         k1 = kofs;
         if (k1 >= na->shape[ax[1]]) {
-            rb_raise(rb_eArgError,"invalid diagonal offset(%"SZF"d) for "
-                     "last dimension size(%"SZF"d)",kofs,na->shape[ax[1]]);
+            rb_raise(rb_eArgError,"invalid diagonal offset(%" SZF "d) for "
+                     "last dimension size(%" SZF "d)",kofs,na->shape[ax[1]]);
         }
     } else {
         k0 = -kofs;
         k1 = 0;
         if (k0 >= na->shape[ax[0]]) {
-            rb_raise(rb_eArgError,"invalid diagonal offset(=%"SZF"d) for "
-                     "last-1 dimension size(%"SZF"d)",kofs,na->shape[ax[0]]);
+            rb_raise(rb_eArgError,"invalid diagonal offset(=%" SZF "d) for "
+                     "last-1 dimension size(%" SZF "d)",kofs,na->shape[ax[0]]);
         }
     }
 
@@ -921,6 +1049,7 @@ numo_na_dot(VALUE self, VALUE other)
 {
     volatile VALUE a1=self, a2=other;
     narray_t *na1, *na2;
+    const ID id_mulsum = rb_intern("mulsum");
 
     if (!rb_respond_to(a1, id_mulsum)) {
         rb_raise(rb_eNoMethodError,"requires mulsum method for dot method");
@@ -932,7 +1061,7 @@ numo_na_dot(VALUE self, VALUE other)
     }
     if (na2->ndim > 1) {
         if (na1->shape[na1->ndim-1] != na2->shape[na2->ndim-2]) {
-            rb_raise(nary_eShapeError,"shape mismatch: self.shape[-1](=%"SZF"d) != other.shape[-2](=%"SZF"d)",
+            rb_raise(nary_eShapeError,"shape mismatch: self.shape[-1](=%" SZF "d) != other.shape[-2](=%" SZF "d)",
                      na1->shape[na1->ndim-1], na2->shape[na2->ndim-2]);
         }
         // insert new axis [ ..., last-1-dim, newaxis*other.ndim, last-dim ]
@@ -950,6 +1079,8 @@ Init_nary_data(void)
     rb_define_method(cNArray, "copy", na_copy, 0); // deprecated
 
     rb_define_method(cNArray, "flatten", na_flatten, 0);
+    rb_define_method(cNArray, "flatten_dim", na_flatten_from_axis, 1);
+    rb_define_method(cNArray, "squeeze", na_squeeze, -1);
     rb_define_method(cNArray, "swapaxes", na_swapaxes, 2);
     rb_define_method(cNArray, "transpose", na_transpose, -1);
 
@@ -978,7 +1109,6 @@ Init_nary_data(void)
 
     //rb_define_method(cNArray, "dot", numo_na_dot, 1);
 
-    id_mulsum       = rb_intern("mulsum");
     id_store        = rb_intern("store");
     id_swap_byte    = rb_intern("swap_byte");
 }

@@ -73,6 +73,7 @@
 #endif
 
 uint32_t gen_rand32(void);
+uint64_t gen_rand32_pair(void);
 uint64_t gen_rand64(void);
 void fill_array32(uint32_t *array, int size);
 void fill_array64(uint64_t *array, int size);
@@ -146,12 +147,8 @@ inline static double genrand_res53(void)
 /** generates a random number on [0,1) with 53-bit resolution
     using 32bit integer.
  */
-inline static double genrand_res53_mix(void) 
-{ 
-    uint32_t x, y;
-
-    x = gen_rand32();
-    y = gen_rand32();
-    return to_res53_mix(x, y);
+inline static double genrand_res53_mix(void)
+{
+    return to_res53(gen_rand32_pair());
 } 
 #endif
