@@ -8,7 +8,7 @@ class NArrayRactorTest < NArrayTestBase
       dtype = data.fetch(:dtype)
       ary = random_array(dtype)
       r = Ractor.new(ary) {|x| x }
-      ary2 = r.take
+      ary2 = ractor_result(r)
       assert_equal(ary, ary2)
       assert_not_same(ary, ary2)
     end
@@ -20,7 +20,7 @@ class NArrayRactorTest < NArrayTestBase
       r = Ractor.new(ary1) do |ary2|
         [ary2, ary2 * 10]
       end
-      ary2, res = r.take
+      ary2, res = ractor_result(r)
       assert_equal((dtype != Numo::RObject),
                    ary1.equal?(ary2))
       assert_equal(ary1*10, res)
@@ -35,7 +35,7 @@ class NArrayRactorTest < NArrayTestBase
       r2 = Ractor.new(ary1) do |ary4|
         ary4 * 10
       end
-      assert_equal(r1.take, r2.take)
+      assert_equal(ractor_result(r1), ractor_result(r2))
     end
 
     def random_array(dtype, n=1000)
@@ -45,6 +45,12 @@ class NArrayRactorTest < NArrayTestBase
       else
         dtype.new(n).rand(10)
       end
+    end
+
+    private
+
+    def ractor_result(ractor)
+      ractor.respond_to?(:value) ? ractor.value : ractor.take
     end
   end
 end
