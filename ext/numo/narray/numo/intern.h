@@ -106,6 +106,8 @@ void na_parse_enumerator_step(VALUE enum_obj, VALUE *pstep );
 int nary_get_result_dimension(VALUE self, int argc, VALUE *argv, ssize_t stride, size_t *pos_idx);
 #define na_aref_main nary_aref_main
 VALUE nary_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int nd);
+void nary_store_slice(int argc, VALUE *argv, VALUE self, int nd, VALUE value);
+void na_byteswap_buffer(VALUE dtype, char *bytes, size_t count, size_t stride);
 
 #include "ruby/version.h"
 

@@ -1,5 +1,5 @@
 /*
-  step.c
+  step.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 2007-2020 Masahiro TANAKA
 */
@@ -24,7 +24,10 @@
 #define DBL_EPSILON 2.2204460492503131e-16
 #endif
 
-static ID id_beg, id_end, id_len, id_step;
+static ID id_len;
+#ifndef HAVE_RB_ARITHMETIC_SEQUENCE_EXTRACT
+static ID id_beg, id_end, id_step;
+#endif
 
 
 #define EXCL(r) RTEST(rb_funcall((r), rb_intern("exclude_end?"), 0))
@@ -179,7 +182,7 @@ nary_step_array_index(VALUE obj, size_t ary_size,
     if (beg<0 || beg>=(ssize_t)ary_size ||
         end<0 || end>=(ssize_t)ary_size) {
         rb_raise( rb_eRangeError,
-                  "beg=%"SZF"d,end=%"SZF"d is out of array size (%"SZF"u)",
+                  "beg=%" SZF "d,end=%" SZF "d is out of array size (%" SZF "u)",
                   beg, end, ary_size );
     }
     if (plen) *plen = len;
@@ -273,8 +276,10 @@ Init_nary_step(void)
 {
     rb_define_alias(rb_cRange, "%", "step");
 
+    id_len  = rb_intern("length");
+#ifndef HAVE_RB_ARITHMETIC_SEQUENCE_EXTRACT
     id_beg  = rb_intern("begin");
     id_end  = rb_intern("end");
-    id_len  = rb_intern("length");
     id_step = rb_intern("step");
+#endif
 }

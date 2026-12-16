@@ -28,7 +28,7 @@ static void
 
 */
 static VALUE
-<%=c_func(1)%>(VALUE mod, VALUE a1)
+<%=c_func(1)%>(VALUE, VALUE a1)
 {
     ndfunc_arg_in_t ain[1] = {{cT,0}};
     ndfunc_arg_out_t aout[2] = {{cT,0},{numo_cInt32,0}};

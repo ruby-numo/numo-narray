@@ -5,7 +5,6 @@ static void
     char   *p1;
     ssize_t s1;
     size_t *idx1;
-    dtype *x;
     VALUE y;
     volatile VALUE a;
     VALUE fmt = lp->option;
@@ -15,14 +14,13 @@ static void
     rb_ary_push(lp->args[1].value, a);
     if (idx1) {
         for (; i--;) {
-            x = (dtype*)(p1 + *idx1);  idx1++;
-            y = format_<%=type_name%>(fmt, x);
+            y = format_<%=type_name%>(fmt, p1 + *idx1++);
             rb_ary_push(a,y);
         }
     } else {
         for (; i--;) {
-            x = (dtype*)p1;  p1+=s1;
-            y = format_<%=type_name%>(fmt, x);
+            y = format_<%=type_name%>(fmt, p1);
+            p1 += s1;
             rb_ary_push(a,y);
         }
     }

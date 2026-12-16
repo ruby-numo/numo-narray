@@ -8,5 +8,6 @@
     <% @children.each do |m| %>
     <%= m.init_def %><% end %>
 
-    //  how to do this?
-    //rb_extend_object(cT, mTM);
+    <% @children.grep(DefModuleFunction).each do |m| %>
+    rb_define_singleton_method(<%=ns_var%>, "<%=m.op_map%>", <%=m.c_func%>, <%=m.n_arg%>);
+    <% end %>

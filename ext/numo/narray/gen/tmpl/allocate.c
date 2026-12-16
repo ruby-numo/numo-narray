@@ -10,7 +10,7 @@ static VALUE
     case NARRAY_DATA_T:
         ptr = NA_DATA_PTR(na);
         if (na->size > 0 && ptr == NULL) {
-            ptr = xmalloc(sizeof(dtype) * na->size);
+            ptr = static_cast<char *>(xmalloc(sizeof(dtype) * na->size));
             <% if is_object %>
             {   size_t i;
                 VALUE *a = (VALUE*)ptr;

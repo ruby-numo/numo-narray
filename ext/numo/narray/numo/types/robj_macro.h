@@ -21,7 +21,7 @@
     {x = rb_funcall(x,id_divmod,1,y);                   \
      a = RARRAY_PTR(x)[0]; b = RARRAY_PTR(x)[0];}
 #define m_pow(x,y)     rb_funcall(x,id_pow,1,y)
-#define m_pow_int(x,y) rb_funcall(x,id_pow,1,y)
+#define m_pow_int(x,y) rb_funcall(x,id_pow,1,INT2NUM(y))
 
 #define m_abs(x)       rb_funcall(x,id_abs,0)
 #define m_minus(x)     rb_funcall(x,id_minus,0)

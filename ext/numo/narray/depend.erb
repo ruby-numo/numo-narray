@@ -1,30 +1,37 @@
+# A previous build may have left generated C files beside the C++ sources.
+.SUFFIXES:
+.SUFFIXES: <%= native_suffixes.map { |suffix| ".#{suffix}" }.join(" ") %>
+
 TAGSRC = \
  numo/types/*.h \
- *.c
+ *.cpp
 
 tags : TAGS
 TAGS : $(TAGSRC)
 	etags $(TAGSRC)
 
 doc :
-	yard doc *.c
+	yard doc *.cpp
 
 C_TMPL = <%=Dir.glob("#{__dir__}/gen/tmpl*/*.c").join(" ")%>
 
 COGEN = <%= __dir__ %>/gen/cogen.rb
 DEPENDS = $(C_TMPL) <%= __dir__ %>/gen/*.rb
+NUMO_HEADERS = <%= Dir.glob("#{__dir__}/{*.h,numo/**/*.h}").sort.join(" ") %>
+
+$(OBJS): $(NUMO_HEADERS)
 
 <%
    type_c = []
    type_rb = Dir.glob("#{__dir__}/gen/def/*.rb")
    type_rb.each do |s|
-     type_c << c = "t_"+File.basename(s,".rb")+".c"
+     type_c << c = "t_"+File.basename(s,".rb")+".cpp"
 %>
 <%=c%>: <%=s%> $(DEPENDS)
-	ruby $(COGEN) -l -o $@ <%=s%>
+	$(RUBY) $(COGEN) -l -o $@ <%=s%>
 <% end %>
 
 src : <%= type_c.join(" ") %>
 
-CLEANOBJS = *.o t_*.c *.bak
+CLEANOBJS = *.o t_*.cpp *.bak
 DISTCLEANFILES = depend TAGS

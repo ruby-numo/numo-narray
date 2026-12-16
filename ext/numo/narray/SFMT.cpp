@@ -12,6 +12,7 @@
  */
 #include <string.h>
 #include <assert.h>
+#include <mutex>
 #include "SFMT.h"
 #include "SFMT-params.h"
 
@@ -81,6 +82,7 @@ static int idx;
 /** a flag: it is 0 if and only if the internal state is not yet
  * initialized. */
 static int initialized = 0;
+static std::mutex sfmt_mutex;
 /** a parity check vector which certificate the period of 2^{MEXP} */
 static uint32_t parity[4] = {PARITY1, PARITY2, PARITY3, PARITY4};
 
@@ -407,7 +409,7 @@ int get_min_array_size64(void) {
  * init_gen_rand or init_by_array must be called before this function.
  * @return 32-bit pseudorandom number
  */
-uint32_t gen_rand32(void) {
+static uint32_t gen_rand32_unlocked(void) {
     uint32_t r;
 
     assert(initialized);
@@ -418,6 +420,18 @@ uint32_t gen_rand32(void) {
     r = psfmt32[idx++];
     return r;
 }
+
+uint32_t gen_rand32(void) {
+    const std::lock_guard lock(sfmt_mutex);
+    return gen_rand32_unlocked();
+}
+
+uint64_t gen_rand32_pair(void) {
+    const std::lock_guard lock(sfmt_mutex);
+    const uint32_t low = gen_rand32_unlocked();
+    const uint32_t high = gen_rand32_unlocked();
+    return low | (static_cast<uint64_t>(high) << 32);
+}
 #endif
 /**
  * This function generates and returns 64-bit pseudorandom number.
@@ -427,6 +441,7 @@ uint32_t gen_rand32(void) {
  * @return 64-bit pseudorandom number
  */
 uint64_t gen_rand64(void) {
+    const std::lock_guard lock(sfmt_mutex);
 #if defined(BIG_ENDIAN64) && !defined(ONLY64)
     uint32_t r1, r2;
 #else
@@ -479,6 +494,7 @@ uint64_t gen_rand64(void) {
  * returns the pointer to the aligned memory block.
  */
 void fill_array32(uint32_t *array, int size) {
+    const std::lock_guard lock(sfmt_mutex);
     assert(initialized);
     assert(idx == N32);
     assert(size % 4 == 0);
@@ -515,6 +531,7 @@ void fill_array32(uint32_t *array, int size) {
  * returns the pointer to the aligned memory block.
  */
 void fill_array64(uint64_t *array, int size) {
+    const std::lock_guard lock(sfmt_mutex);
     assert(initialized);
     assert(idx == N32);
     assert(size % 2 == 0);
@@ -535,6 +552,7 @@ void fill_array64(uint64_t *array, int size) {
  * @param seed a 32-bit integer used as the seed.
  */
 void init_gen_rand(uint32_t seed) {
+    const std::lock_guard lock(sfmt_mutex);
     int i;
 
     psfmt32[idxof(0)] = seed;
@@ -555,6 +573,7 @@ void init_gen_rand(uint32_t seed) {
  * @param key_length the length of init_key.
  */
 void init_by_array(uint32_t *init_key, int key_length) {
+    const std::lock_guard lock(sfmt_mutex);
     int i, j, count;
     uint32_t r;
     int lag;

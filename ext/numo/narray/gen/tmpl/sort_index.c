@@ -100,7 +100,7 @@ static VALUE
     rb_funcall(idx, rb_intern("seq"), 0);
 
     size = na->size*sizeof(void*); // max capa
-    buf = rb_alloc_tmp_buffer(&tmp, size);
+    buf = static_cast<char *>(rb_alloc_tmp_buffer(&tmp, size));
     res = na_ndloop3(&ndf, buf, 3, self, idx, reduce);
     rb_free_tmp_buffer(&tmp);
     return res;

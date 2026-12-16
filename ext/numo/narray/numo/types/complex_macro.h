@@ -176,58 +176,51 @@ static inline dtype f_sum_nan(size_t n, char *p, ssize_t stride)
     return y;
 }
 
+static inline void complex_kahan_add(rtype x, volatile rtype *sum,
+                                     volatile rtype *correction)
+{
+    if (fabs(x) > fabs(*sum)) {
+        const rtype previous = *sum;
+        *sum = x;
+        x = previous;
+    }
+    *correction = x + *correction;
+    volatile rtype difference = *sum;
+    *sum = *correction + *sum;
+    difference = *sum - difference;
+    *correction = *correction - difference;
+}
+
 static inline dtype f_kahan_sum(size_t n, char *p, ssize_t stride)
 {
     size_t i=n;
-    dtype x;
-    volatile dtype y,t,r;
+    volatile rtype real = 0, imag = 0;
+    volatile rtype real_correction = 0, imag_correction = 0;
 
-    y = c_zero();
-    r = c_zero();
     for (; i--;) {
-        x = *(dtype*)p;
-        if (fabs(REAL(x)) > fabs(REAL(y))) {
-            double z=REAL(x); REAL(x)=REAL(y); REAL(y)=z;
-        }
-        if (fabs(IMAG(x)) > fabs(IMAG(y))) {
-            double z=IMAG(x); IMAG(x)=IMAG(y); IMAG(y)=z;
-        }
-        r = c_add(x, r);
-        t = y;
-        y = c_add(r, y);
-        t = c_sub(y, t);
-        r = c_sub(r, t);
+        const dtype x = *(dtype*)p;
+        complex_kahan_add(REAL(x), &real, &real_correction);
+        complex_kahan_add(IMAG(x), &imag, &imag_correction);
         p += stride;
     }
-    return y;
+    return c_new(real, imag);
 }
 
 static inline dtype f_kahan_sum_nan(size_t n, char *p, ssize_t stride)
 {
     size_t i=n;
-    dtype x;
-    volatile dtype y,t,r;
+    volatile rtype real = 0, imag = 0;
+    volatile rtype real_correction = 0, imag_correction = 0;
 
-    y = c_zero();
-    r = c_zero();
     for (; i--;) {
-        x = *(dtype*)p;
+        const dtype x = *(dtype*)p;
         if (not_nan(x)) {
-            if (fabs(REAL(x)) > fabs(REAL(y))) {
-                double z=REAL(x); REAL(x)=REAL(y); REAL(y)=z;
-            }
-            if (fabs(IMAG(x)) > fabs(IMAG(y))) {
-                double z=IMAG(x); IMAG(x)=IMAG(y); IMAG(y)=z;
-            }
-            r = c_add(x, r);
-            t = y;
-            y = c_add(r, y);
-            t = c_sub(y, t);
-            r = c_sub(r, t);
+            complex_kahan_add(REAL(x), &real, &real_correction);
+            complex_kahan_add(IMAG(x), &imag, &imag_correction);
         }
         p += stride;
     }
-    return y;
+    return c_new(real, imag);
 }
 
 static inline dtype f_prod(size_t n, char *p, ssize_t stride)

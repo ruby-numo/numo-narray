@@ -1,9 +1,8 @@
 /*
-  index.c
+  index.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 1999-2020 Masahiro TANAKA
 */
-//#define NARRAY_C
 
 #include <string.h>
 #include <ruby.h>
@@ -31,12 +30,12 @@ static void
 print_index_arg(na_index_arg_t *q, int n)
 {
     int i;
-    printf("na_index_arg_t = 0x%"SZF"x {\n",(size_t)q);
+    printf("na_index_arg_t = 0x%" SZF "x {\n",(size_t)q);
     for (i=0; i<n; i++) {
-        printf("  q[%d].n=%"SZF"d\n",i,q[i].n);
-        printf("  q[%d].beg=%"SZF"d\n",i,q[i].beg);
-        printf("  q[%d].step=%"SZF"d\n",i,q[i].step);
-        printf("  q[%d].idx=0x%"SZF"x\n",i,(size_t)q[i].idx);
+        printf("  q[%d].n=%" SZF "d\n",i,q[i].n);
+        printf("  q[%d].beg=%" SZF "d\n",i,q[i].beg);
+        printf("  q[%d].step=%" SZF "d\n",i,q[i].step);
+        printf("  q[%d].idx=0x%" SZF "x\n",i,(size_t)q[i].idx);
         printf("  q[%d].reduce=0x%x\n",i,q[i].reduce);
         printf("  q[%d].orig_dim=%d\n",i,q[i].orig_dim);
     }
@@ -53,9 +52,11 @@ static VALUE sym_plus;
 static VALUE sym_sum;
 static VALUE sym_tilde;
 static VALUE sym_rest;
+#ifndef HAVE_RB_ARITHMETIC_SEQUENCE_EXTRACT
 static ID id_beg;
 static ID id_end;
 static ID id_exclude_end;
+#endif
 static ID id_each;
 static ID id_step;
 static ID id_dup;
@@ -81,7 +82,7 @@ na_index_set_scalar(na_index_arg_t *q, int i, ssize_t size, ssize_t x)
 {
     if (x < -size || x >= size)
         rb_raise(rb_eRangeError,
-                  "array index (%"SZF"d) is out of array size (%"SZF"d)",
+                  "array index (%" SZF "d) is out of array size (%" SZF "d)",
                   x, size);
     if (x < 0)
         x += size;
@@ -100,7 +101,7 @@ na_range_check(ssize_t pos, ssize_t size, int dim)
 
     if (idx < 0) idx += size;
     if (idx < 0 || idx >= size) {
-        rb_raise(rb_eIndexError, "index=%"SZF"d out of shape[%d]=%"SZF"d",
+        rb_raise(rb_eIndexError, "index=%" SZF "d out of shape[%d]=%" SZF "d",
                  pos, dim, size);
     }
     return idx;
@@ -216,7 +217,7 @@ na_parse_range(VALUE range, ssize_t step, int orig_dim, ssize_t size, na_index_a
         }
         if (beg < 0 || beg >= size) {
             rb_raise(rb_eRangeError,
-                     "%"SZF"d%s is out of range for size=%"SZF"d",
+                     "%" SZF "d%s is out of range for size=%" SZF "d",
                      beg_orig, dot, size);
         }
     } else {
@@ -230,7 +231,7 @@ na_parse_range(VALUE range, ssize_t step, int orig_dim, ssize_t size, na_index_a
         }
         if (beg < 0 || beg >= size || end < 0 || end >= size) {
             rb_raise(rb_eRangeError,
-                     "%"SZF"d%s%"SZF"d is out of range for size=%"SZF"d",
+                     "%" SZF "d%s%" SZF "d is out of range for size=%" SZF "d",
                      beg_orig, dot, end_orig, size);
         }
     }
@@ -252,7 +253,7 @@ na_parse_range(VALUE range, ssize_t step, int orig_dim, ssize_t size, na_index_a
     }
     if (beg < 0 || beg >= size || end < 0 || end >= size) {
         rb_raise(rb_eRangeError,
-                 "%"SZF"d%s%"SZF"d is out of range for size=%"SZF"d",
+                 "%" SZF "d%s%" SZF "d is out of range for size=%" SZF "d",
                  beg_orig, dot, end_orig, size);
     }
 #endif
@@ -317,8 +318,9 @@ na_parse_enumerator(VALUE enum_obj, int orig_dim, ssize_t size, na_index_arg_t *
 // i: parse i-th index
 // q: parsed information is stored to *q
 static void
-na_index_parse_each(volatile VALUE a, ssize_t size, int i, na_index_arg_t *q)
+na_index_parse_each(VALUE arg, ssize_t size, int i, na_index_arg_t *q)
 {
+    volatile VALUE a = arg;
     switch(TYPE(a)) {
 
     case T_FIXNUM:
@@ -385,8 +387,9 @@ na_index_parse_each(volatile VALUE a, ssize_t size, int i, na_index_arg_t *q)
 
 
 static void
-na_at_parse_each(volatile VALUE a, ssize_t size, int i, VALUE *idx, ssize_t stride)
+na_at_parse_each(VALUE arg, ssize_t size, int i, VALUE *idx, ssize_t stride)
 {
+    volatile VALUE a = arg;
     na_index_arg_t q;
     size_t n, k;
     ssize_t *index;
@@ -694,7 +697,7 @@ na_ndim_new_narray(int ndim, const na_index_arg_t *q)
 }
 
 typedef struct {
-    VALUE args, self, store;
+    VALUE args, self, store, value;
     int ndim;
     na_index_arg_t *q;
     narray_t *na1;
@@ -764,6 +767,11 @@ VALUE na_aref_md_protected(VALUE data_value)
     }
     if (store) {
         na_get_pointer_for_write(store); // allocate memory
+        if (data->value != Qundef) {
+            na_store(store, data->value);
+            na_store(view, na_flatten_dim(store, 0));
+            return data->value;
+        }
         na_store(na_flatten_dim(store,0),view);
         return store;
     }
@@ -783,7 +791,7 @@ na_aref_md_ensure(VALUE data_value)
 }
 
 static VALUE
-na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd)
+na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd, VALUE value)
 {
     VALUE args; // should be GC protected
     narray_t *na1;
@@ -805,6 +813,9 @@ na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd)
             GetNArray(idx,nidx);
             if (NA_NDIM(nidx)>1) {
                 store = nary_new(rb_obj_class(self),NA_NDIM(nidx),NA_SHAPE(nidx));
+                if (TEST_COLUMN_MAJOR(idx)) {
+                    SET_COLUMN_MAJOR(store);
+                }
                 idx = na_flatten(idx);
                 RARRAY_ASET(args,0,idx);
             }
@@ -819,6 +830,7 @@ na_aref_md(int argc, VALUE *argv, VALUE self, int keep_dim, int result_nd)
     data.args = args;
     data.self = self;
     data.store = store;
+    data.value = value;
     data.ndim = result_nd;
     data.q = na_allocate_index_args(result_nd);
     data.na1 = na1;
@@ -842,7 +854,34 @@ na_aref_main(int nidx, VALUE *idx, VALUE self, int keep_dim, int nd)
             return rb_funcall(*idx,id_mask,1,self);
         }
     }
-    return na_aref_md(nidx, idx, self, keep_dim, nd);
+    return na_aref_md(nidx, idx, self, keep_dim, nd, Qundef);
+}
+
+void
+nary_store_slice(int argc, VALUE *argv, VALUE self, int nd, VALUE value)
+{
+    rb_check_frozen(self);
+    if (argc == 1) {
+        VALUE index = argv[0];
+        if (RB_TYPE_P(index, T_ARRAY) && RARRAY_LEN(index) > 0 &&
+            RB_TYPE_P(RARRAY_AREF(index, 0), T_ARRAY)) {
+            index = rb_apply(numo_cNArray, id_bracket, index);
+        }
+        if (NA_IsNArray(index) && !RTEST(rb_obj_is_kind_of(index, numo_cBit))) {
+            narray_t *na_index;
+            GetNArray(index, na_index);
+            if (na_index->ndim > 1) {
+                if (na_index->size > 0) {
+                    narray_t *target;
+                    GetNArray(self, target);
+                    na_get_pointer_for_write(target->type == NARRAY_VIEW_T ? NA_VIEW_DATA(target) : self);
+                    na_aref_md(1, &index, self, 0, nd, value);
+                }
+                return;
+            }
+        }
+    }
+    na_store(na_aref_main(argc, argv, self, 0, nd), value);
 }
 
 
@@ -1161,9 +1200,11 @@ Init_nary_index(void)
     sym_sum        = ID2SYM(rb_intern("sum"));
     sym_tilde      = ID2SYM(rb_intern("~"));
     sym_rest       = ID2SYM(rb_intern("rest"));
+#ifndef HAVE_RB_ARITHMETIC_SEQUENCE_EXTRACT
     id_beg         = rb_intern("begin");
     id_end         = rb_intern("end");
     id_exclude_end = rb_intern("exclude_end?");
+#endif
     id_each        = rb_intern("each");
     id_step        = rb_intern("step");
     id_dup         = rb_intern("dup");

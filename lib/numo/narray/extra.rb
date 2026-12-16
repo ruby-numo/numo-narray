@@ -1,4 +1,27 @@
 module Numo
+  class DFloat
+    # Interpret the IEEE 754 encodings directly so each NaN keeps its payload.
+    {
+      POSITIVE_INFINITY:   0x7ff0000000000000,
+      NEGATIVE_INFINITY:   0xfff0000000000000,
+      NAN:                 0x7ff8000000000000,
+      NOT_AVAILABLE:       0x7ff8000000000001,
+      NOT_APPLICABLE:      0x7ff8000000000002,
+      NOT_INITIALIZED:     0x7ff8000000000003,
+      NOT_REPORTED:        0x7ff8000000000004,
+      INVALID_MEASUREMENT: 0x7ff8000000000005,
+      WITHHELD:            0x7ff8000000000006,
+    }.each do |name, bits|
+      const_set(name, [bits].pack("Q>").unpack("G").first)
+    end
+  end
+
+  [DFloat, SFloat, DComplex, SComplex].each do |dtype|
+    dtype.const_set(:NAN, Float::NAN) unless dtype.const_defined?(:NAN, false)
+    dtype.const_set(:INF, DFloat::POSITIVE_INFINITY)
+    dtype.const_set(:EPS, dtype::EPSILON)
+  end
+
   class NArray
 
     # Return an unallocated array with the same shape and type as self.
@@ -16,6 +39,17 @@ module Numo
       self.class.ones(*shape)
     end
 
+    alias_method :zeros_like, :new_zeros
+    alias_method :ones_like, :new_ones
+
+    def self.zeros_like(array)
+      cast(array).zeros_like
+    end
+
+    def self.ones_like(array)
+      cast(array).ones_like
+    end
+
     # Return an array filled with value with the same shape and type as self.
     def new_fill(value)
       self.class.new(*shape).fill(value)
@@ -30,6 +64,63 @@ module Numo
     def deg2rad
       self * (Math::PI/180)
     end
+
+    # Build Cartesian coordinate grids with y along rows and x along columns.
+    # A single vector is used for both x and y.
+    def self.meshgrid(*vectors)
+      unless (1..3).include?(vectors.length)
+        raise ArgumentError, "meshgrid expects one, two, or three coordinate vectors"
+      end
+
+      axes = vectors.map do |vector|
+        array = cast(vector)
+        raise ShapeError, "meshgrid coordinates must be vectors" if array.ndim > 1
+
+        array.ndim.zero? ? array.expand_dims(0) : array
+      end
+      axes << axes.first if axes.length == 1
+      lengths = axes.map(&:size)
+      dimensions = [lengths[1], lengths[0], *lengths.drop(2)]
+      ranks = [1, 0, 2]
+
+      axes.each_with_index.map do |vector, i|
+        grid = vector.class.new(*dimensions)
+        next grid if grid.size.zero?
+
+        expanded = Array.new(axes.length, 1)
+        expanded[ranks[i]] = vector.size
+        grid.store(vector.reshape(*expanded))
+      end
+    end
+
+    # Count flattened values by bin. Return the counts and edges.
+    # Bins are left-closed, with the last bin closed at both ends.
+    def histcount(bins = 10, range: nil)
+      values = DFloat.cast(flat_index_view).to_a
+      edges = if bins.is_a?(Integer)
+                histogram_edges(values, bins, range)
+              else
+                raise ArgumentError, "range requires a bin count" unless range.nil?
+
+                specified = DFloat.cast(bins)
+                raise ShapeError, "bin edges must be a vector" unless specified.ndim == 1
+
+                specified.to_a
+              end
+      unless edges.length >= 2 && edges.each_cons(2).all? { |a, b| a < b }
+        raise ArgumentError, "histogram edges must be strictly increasing"
+      end
+
+      counts = Array.new(edges.length - 1, 0)
+      values.each do |value|
+        next if value.nan? || value < edges.first || value > edges.last
+
+        index = value == edges.last ? counts.length - 1 : insertion_index(edges, value, true) - 1
+        counts[index] += 1
+      end
+      [Int64.cast(counts), DFloat.cast(edges)]
+    end
+    alias_method :histcounts, :histcount
 
     # Flip each row in the left/right direction.
     # Same as `a[true, (-1..0).step(-1), ...]`.
@@ -1292,6 +1383,39 @@ module Numo
     end
 
     private
+
+    def histogram_edges(values, bins, limits)
+      raise ArgumentError, "bin count must be positive" if bins <= 0
+
+      if limits.nil?
+        lower, upper = values.select(&:finite?).minmax
+        lower, upper = 0.0, 1.0 if lower.nil?
+      else
+        limits = [limits.begin, limits.end] if limits.is_a?(Range)
+        unless limits.is_a?(Array) && limits.length == 2
+          raise ArgumentError, "range must provide two numeric limits"
+        end
+        lower, upper = limits.map { |limit| Float(limit) }
+        unless lower.finite? && upper.finite? && lower <= upper
+          raise ArgumentError, "range must have finite limits in ascending order"
+        end
+      end
+      if lower == upper
+        lower -= 0.5
+        upper += 0.5
+      end
+
+      step = (upper - lower) / bins
+      edges = Array.new(bins) do |i|
+        if step.finite?
+          lower + step * i
+        else
+          weight = i.to_f / bins
+          (1 - weight) * lower + weight * upper
+        end
+      end
+      edges << upper
+    end
 
     # @!visibility private
     def check_axis(axis)

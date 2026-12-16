@@ -72,7 +72,7 @@
         } while (--i > 0);                      \
     } while (0)
 
-#define SWAPINIT(a, es) swaptype = ((char *)(a) - (char *)0) % sizeof(long) || \
+#define SWAPINIT(a, es) swaptype = reinterpret_cast<uintptr_t>(a) % sizeof(long) || \
         (es) % sizeof(long) ? 2 : (es) == sizeof(long)? 0 : 1;
 
 static inline void
@@ -161,7 +161,7 @@ static void
                 }
             pm = med3(pl, pm, pn, cmp);
         }
-    swap(a, pm);
+    swap(static_cast<char *>(a), pm);
     pa = pb = (char *) a + es;
     pc = pd = (char *) a + (n - 1) * es;
     for (;;)
@@ -192,7 +192,7 @@ static void
         }
     pn = (char *) a + n * es;
     r = Min(pa - (char *) a, pb - pa);
-    vecswap(a, pb - r, r);
+    vecswap(static_cast<char *>(a), pb - r, r);
     r = Min(pd - pc, pn - pd - es);
     vecswap(pb, pn - r, r);
     if ((r = pb - pa) > es)

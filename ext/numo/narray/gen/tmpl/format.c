@@ -1,15 +1,17 @@
 static VALUE
-format_<%=type_name%>(VALUE fmt, dtype* x)
+format_<%=type_name%>(VALUE fmt, const char *ptr)
 {
     // fix-me
     char s[48];
     int n;
+    dtype x;
+    GET_DATA(ptr, dtype, x);
 
     if (NIL_P(fmt)) {
-        n = m_sprintf(s,*x);
+        n = m_sprintf(s,x);
         return rb_str_new(s,n);
     }
-    return rb_funcall(fmt, '%', 1, m_data_to_num(*x));
+    return rb_funcall(fmt, '%', 1, m_data_to_num(x));
 }
 
 static void
@@ -19,7 +21,6 @@ static void
     char   *p1, *p2;
     ssize_t s1, s2;
     size_t *idx1;
-    dtype *x;
     VALUE y;
     VALUE fmt = lp->option;
     INIT_COUNTER(lp, i);
@@ -27,14 +28,13 @@ static void
     INIT_PTR(lp, 1, p2, s2);
     if (idx1) {
         for (; i--;) {
-            x = (dtype*)(p1+*idx1); idx1++;
-            y = format_<%=type_name%>(fmt, x);
+            y = format_<%=type_name%>(fmt, p1 + *idx1++);
             SET_DATA_STRIDE(p2, s2, VALUE, y);
         }
     } else {
         for (; i--;) {
-            x = (dtype*)p1;         p1+=s1;
-            y = format_<%=type_name%>(fmt, x);
+            y = format_<%=type_name%>(fmt, p1);
+            p1 += s1;
             SET_DATA_STRIDE(p2, s2, VALUE, y);
         }
     }

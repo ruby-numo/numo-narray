@@ -13,10 +13,15 @@ end
 
 rm_f d('numo/extconf.h')
 
-#$CFLAGS="-g3 -O0 -Wall"
-#$CFLAGS=" $(cflags) -O3 -m64 -msse2 -funroll-loops"
-#$CFLAGS=" $(cflags) -O3"
-$INCFLAGS = "-Itypes #$INCFLAGS"
+$CXXFLAGS << " -std=c++23 -Wall -Wextra -Wpedantic"
+$INCFLAGS = "-Itypes #{$INCFLAGS.gsub(/-I(?=\$\((?:arch_hdrdir|hdrdir)\))/, '-isystem ')}"
+
+cxx = MakeMakefile["C++"] if MakeMakefile.respond_to?(:[])
+if cxx
+  unless checking_for("a C++23 compiler") { cxx.try_compile("int main() { return 0; }") }
+    abort "Numo::NArray requires a C++ compiler that accepts -std=c++23."
+  end
+end
 
 $INSTALLFILES = Dir.glob(%w[numo/*.h numo/types/*.h]).map{|x| [x,'$(archdir)'] }
 $INSTALLFILES << ['numo/extconf.h','$(archdir)']
@@ -92,7 +97,8 @@ have_func("RTYPEDDATA_GET_DATA")
 
 have_var("rb_cComplex")
 
-$objs = srcs.collect{|i| i+".o"}
+$srcs = srcs.map { |name| "#{name}.cpp" }
+native_suffixes = ["cpp", $OBJEXT, $ASMEXT].compact
 
 create_header d('numo/extconf.h')
 

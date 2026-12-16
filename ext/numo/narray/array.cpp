@@ -1,5 +1,5 @@
 /*
-  array.c
+  array.cpp
   Ruby/Numo::NArray - Numerical Array class for Ruby
     Copyright (C) 1999-2020 Masahiro TANAKA
 */
@@ -27,7 +27,6 @@ enum { NA_NONE, NA_BIT, NA_INT32, NA_INT64, NA_RATIONAL,
 static ID id_begin;
 static ID id_end;
 static ID id_step;
-static ID id_abs;
 static ID id_cast;
 static ID id_le;
 #if SIZEOF_LONG <= 4
@@ -341,11 +340,9 @@ na_mdai_memsize(const void *ptr)
     return sizeof(na_mdai_t) + mdai->capa * sizeof(na_mdai_item_t);
 }
 
-static const rb_data_type_t mdai_data_type = {
-    "Numo::NArray/mdai",
-    {NULL, na_mdai_free, na_mdai_memsize,},
-    0, 0, RUBY_TYPED_FREE_IMMEDIATELY|RUBY_TYPED_WB_PROTECTED
-};
+static const rb_data_type_t mdai_data_type =
+    numo::data_type("Numo::NArray/mdai", nullptr, na_mdai_free, na_mdai_memsize,
+                    nullptr, nullptr, RUBY_TYPED_FREE_IMMEDIATELY | RUBY_TYPED_WB_PROTECTED);
 
 
 static void
@@ -435,7 +432,7 @@ na_composition3(VALUE obj, VALUE *ptype, VALUE *pshape, VALUE *pnary)
 
 
 static VALUE
-na_s_array_shape(VALUE mod, VALUE ary)
+na_s_array_shape(VALUE, VALUE ary)
 {
     VALUE shape;
 
@@ -486,7 +483,7 @@ na_ary_composition_dtype(VALUE ary)
 }
 
 static VALUE
-na_s_array_type(VALUE mod, VALUE ary)
+na_s_array_type(VALUE, VALUE ary)
 {
     return na_ary_composition_dtype(ary);
 }
@@ -499,7 +496,7 @@ na_s_array_type(VALUE mod, VALUE ary)
   @return [NArray]
 */
 static VALUE
-nary_s_bracket(VALUE klass, VALUE ary)
+nary_s_bracket(VALUE, VALUE ary)
 {
     VALUE dtype=Qnil;
 
@@ -632,7 +629,6 @@ Init_nary_array(void)
     id_end     = rb_intern("end");
     id_step    = rb_intern("step");
     id_cast    = rb_intern("cast");
-    id_abs     = rb_intern("abs");
     id_le      = rb_intern("<=");
 #if SIZEOF_LONG <= 4
     id_ge      = rb_intern(">=");

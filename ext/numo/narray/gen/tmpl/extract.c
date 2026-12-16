@@ -15,7 +15,9 @@ static VALUE
 
     if (na->ndim==0) {
         ptr = na_get_pointer_for_read(self) + na_get_offset(self);
-        v = m_extract(ptr);
+        dtype value;
+        GET_DATA(ptr, dtype, value);
+        v = m_data_to_num(value);
         na_release_lock(self);
         return v;
     }

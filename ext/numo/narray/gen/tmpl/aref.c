@@ -18,6 +18,8 @@ static VALUE
         return na_aref_main(argc, argv, self, 0, nd);
     } else {
         ptr = na_get_pointer_for_read(self) + pos;
-        return m_extract(ptr);
+        dtype value;
+        GET_DATA(ptr, dtype, value);
+        return m_data_to_num(value);
     }
 }

@@ -4,7 +4,7 @@
   @return [nil]
 */
 static VALUE
-<%=c_func(1)%>(VALUE self, VALUE type)
+<%=c_func(1)%>(VALUE, VALUE)
 {
     return Qnil;
 }

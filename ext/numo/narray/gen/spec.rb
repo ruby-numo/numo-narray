@@ -410,6 +410,18 @@ def_module do
   math "asinh"
   math "acosh"
   math "atanh"
+  math "csc"
+  math "sec"
+  math "cot"
+  math "csch"
+  math "sech"
+  math "coth"
+  math "acsc"
+  math "asec"
+  math "acot"
+  math "acsch"
+  math "asech"
+  math "acoth"
   math "sinc"
   if !is_c
     math "atan2",2

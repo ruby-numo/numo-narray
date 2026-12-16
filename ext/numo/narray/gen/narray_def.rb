@@ -230,28 +230,16 @@ class Store < DefMethod
   end
 
   def extract_data(ptr,pos,x)
-    case type_name
-    when "Bit"
-      "{BIT_DIGIT b; LOAD_BIT(#{ptr},#{pos},b); x = m_from_sint(b);}"
-    when "RObject"
-      "#{x} = m_num_to_data(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /Complex/
-      "{#{dtype} *p = (#{dtype}*)(#{ptr}+#{pos}); #{x} = c_new(REAL(*p),IMAG(*p));}"
-    when /Float/
-      "#{x} = m_from_real(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /UInt64/
-      "#{x} = m_from_uint64(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /UInt32/
-      "#{x} = m_from_uint32(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /Int64/
-      "#{x} = m_from_int64(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /Int32/
-      "#{x} = m_from_int32(*(#{dtype}*)(#{ptr}+#{pos}))"
-    when /Int/
-      "#{x} = m_from_sint(*(#{dtype}*)(#{ptr}+#{pos}))"
-    else
-      raise "unknown type: #{type_name}"
-    end
+    return "{BIT_DIGIT b; LOAD_BIT(#{ptr},#{pos},b); #{x} = m_from_sint(b);}" if type_name == "Bit"
+    conversion = case type_name
+                 when "RObject" then "m_num_to_data(value)"
+                 when /Complex/ then "c_new(REAL(value), IMAG(value))"
+                 when /Float/ then "m_from_real(value)"
+                 when /^(U?Int(?:32|64))$/ then "m_from_#{$1.downcase}(value)"
+                 when /Int/ then "m_from_sint(value)"
+                 else raise "unknown type: #{type_name}"
+                 end
+    "{#{dtype} value; GET_DATA(#{ptr}+#{pos}, #{dtype}, value); #{x} = #{conversion};}"
   end
 end
 
